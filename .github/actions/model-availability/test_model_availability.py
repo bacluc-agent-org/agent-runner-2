@@ -1772,6 +1772,14 @@ class TestWorkflowOpenRouterSelection:
             assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in content
             assert "model-deny-list.txt" in content
 
+    def test_preferred_candidate_loops_skip_deny_listed_candidates(self):
+        for path in self.WORKFLOWS:
+            content = Path(path).read_text()
+            loop_start = content.index("for candidate in \\")
+            case_start = content.index('case "$candidate" in', loop_start)
+            deny_skip = content.rindex('<<<"$candidate" && continue', loop_start, case_start)
+            assert loop_start < deny_skip < case_start
+
     def test_hourly_issue_prefers_qwen_before_free_fallbacks(self):
         if not Path(".github/workflows/hourly-issue.yml").exists():
             return
@@ -1907,7 +1915,7 @@ class TestWorkflowOpenRouterSelection:
                 "grep -f reads every line as a live pattern; comments must stay pipe-free"
             )
 
-    def test_deny_list_excludes_known_weak_models_and_keeps_big_pickle(self):
+    def test_deny_list_excludes_known_weak_models(self):
         root = Path(__file__).parents[3]
         deny_list = root / "scripts/model-deny-list.txt"
         weak_models = [
@@ -1922,6 +1930,10 @@ class TestWorkflowOpenRouterSelection:
             "openrouter/nex-agi/nex-n2.5-pro:free",
             "openrouter/liquid/lfm-2.5:free",
             "openrouter/inclusionai/ling-3.0-flash-sante:free",
+            "opencode/big-pickle",
+            "opencode/deepseek-v4.1-flash-free",
+            "opencode/flint-40b-free",
+            "opencode/hy4-flash-free",
         ]
         for model in weak_models:
             result = subprocess.run(
@@ -1933,8 +1945,8 @@ class TestWorkflowOpenRouterSelection:
             assert result.returncode == 1, f"{model} must be deny-listed"
         kept = subprocess.run(
             ["grep", "-Ev", "-f", str(deny_list)],
-            input="opencode/big-pickle",
+            input="opencode-go-openai/qwen3.8-flash",
             capture_output=True,
             text=True,
         )
-        assert kept.returncode == 0, "opencode/big-pickle must be kept"
+        assert kept.returncode == 0, "opencode-go-openai/qwen3.8-flash must be kept"

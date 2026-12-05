@@ -47,3 +47,11 @@
 # recursive/flint-v1.0:free: rate limit exceeded in runs 42705855400 and 42699870656.
 /recursive/flint-v1\.0:
 /recursive/flint-v1\.0$
+# big-pickle: ok:true in cache issue 49 but fatal model_unavailable as coordinator in run 47504596998.
+/big-pickle
+# deepseek-v4.1-flash-free: ok:true in cache issue 49 but fatal model_unavailable as coordinator in run 47513066509.
+/deepseek-v4\.1-flash-free
+# flint-40b-free: ok:true in cache issue 49 but fatal model_unavailable as coordinator in run 47518883110.
+/flint-40b-free
+# hy4-flash-free: ok:true in cache issue 49 but fatal model_unavailable as coordinator in run 47518981559.
+/hy4-flash-free

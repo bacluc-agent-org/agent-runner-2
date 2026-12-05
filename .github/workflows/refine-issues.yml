@@ -118,6 +118,8 @@ jobs:
             'opencode/big-pickle' \
             "${openai_models[@]}" \
             "${free_models[@]}"; do
+            # The mapfile lists above are deny-filtered; the hardcoded names are not.
+            grep -Eq -f scripts/model-deny-list.txt <<<"$candidate" && continue
             case "$candidate" in
               opencode-go-openai/qwen3.8-flash)
                 grep -Fxq "$candidate" "$available_models_file" && [[ -n "$OPENCODE_GO_API_KEY" ]] || continue

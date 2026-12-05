@@ -251,6 +251,8 @@ jobs:
             'opencode-go-openai-2/qwen3.8-flash' \
             "${openai_models[@]}" \
             "${free_models[@]}"; do
+            # The mapfile lists above are deny-filtered; the hardcoded names are not.
+            grep -Eq "$deny_re" <<<"$candidate" && continue
             case "$candidate" in
               opencode-go-openai/qwen3.8-flash)
                 grep -Fxq "$candidate" "$available_models_file" && [[ -n "$OPENCODE_GO_API_KEY" ]] || continue
