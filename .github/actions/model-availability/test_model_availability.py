@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import types
 from datetime import datetime, timezone
@@ -1938,3 +1939,134 @@ class TestWorkflowOpenRouterSelection:
             text=True,
         )
         assert kept.returncode == 0, "opencode/big-pickle must be kept"
+
+
+class TestManagerAvailabilityHandoff:
+    ROOT = Path(__file__).parents[3]
+    OPENCODE_WORKFLOW = ROOT / ".github/workflows/opencode.yml"
+
+    @classmethod
+    def _trigger_inputs(cls, trigger):
+        content = cls.OPENCODE_WORKFLOW.read_text()
+        match = re.search(
+            rf"(?ms)^  {trigger}:\n    inputs:\n(.*?)(?=^  [a-z_]+:|^[a-z_]+:|\Z)",
+            content,
+        )
+        assert match is not None
+        return match.group(1)
+
+    @classmethod
+    def _step(cls, name):
+        content = cls.OPENCODE_WORKFLOW.read_text()
+        match = re.search(
+            rf"(?ms)^      - name: {re.escape(name)}\n.*?(?=^      - name: |\Z)",
+            content,
+        )
+        assert match is not None
+        return match.group(0)
+
+    @staticmethod
+    def _probe_decision(available_models, cache_issue):
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                'if [[ -z "$AVAILABLE_MODELS" || -z "$CACHE_ISSUE" ]]; then printf probe; else printf skip; fi',
+            ],
+            env={
+                **os.environ,
+                "AVAILABLE_MODELS": available_models,
+                "CACHE_ISSUE": cache_issue,
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return result.stdout
+
+    def test_reusable_declares_optional_handoff_inputs(self):
+        for trigger in ("workflow_dispatch", "workflow_call"):
+            inputs = self._trigger_inputs(trigger)
+            for name in ("available_models", "cache_issue"):
+                match = re.search(
+                    rf"(?ms)^      {name}:\n.*?(?=^      [a-z_]+:|\Z)",
+                    inputs,
+                )
+                assert match is not None
+                block = match.group(0)
+                assert "required: false" in block
+                assert "type: string" in block
+                assert 'default: ""' in block
+
+    def test_complete_handoff_skips_probe(self):
+        step = self._step("Check model availability")
+        assert "if: inputs.available_models == '' || inputs.cache_issue == ''" in step
+        assert self._probe_decision("opencode/big-pickle", "500") == "skip"
+
+    @pytest.mark.parametrize(
+        ("available_models", "cache_issue"),
+        [("", "500"), ("opencode/big-pickle", ""), ("", "")],
+    )
+    def test_missing_or_empty_handoff_probes(self, available_models, cache_issue):
+        assert self._probe_decision(available_models, cache_issue) == "probe"
+
+    def test_incomplete_handoff_uses_action_output_fallbacks(self):
+        select_model = self._step("Select model")
+        assert (
+            "AVAILABLE_MODELS: ${{ inputs.available_models || steps.model-availability.outputs.available-models }}"
+            in select_model
+        )
+        update_cache = self._step("Update cache on coordinator failure")
+        assert (
+            "&& (inputs.cache_issue || steps.model-availability.outputs.cache-issue) != ''"
+            in update_cache
+        )
+        assert (
+            "CACHE_ISSUE: ${{ inputs.cache_issue || steps.model-availability.outputs.cache-issue }}"
+            in update_cache
+        )
+
+    def test_run_coordinator_receives_handoff_env(self):
+        coordinator = self._step("Run coordinator")
+        assert (
+            "AVAILABLE_MODELS: ${{ inputs.available_models || steps.model-availability.outputs.available-models }}"
+            in coordinator
+        )
+        assert (
+            "MODEL_AVAILABILITY_CACHE_ISSUE: ${{ inputs.cache_issue || steps.model-availability.outputs.cache-issue || vars.MODEL_AVAILABILITY_CACHE_ISSUE }}"
+            in coordinator
+        )
+
+    @pytest.mark.parametrize(
+        ("workflow_name", "agent_name"),
+        [
+            ("kanban-manager.yml", "kanban-manager"),
+            ("standing-issue-manager.yml", "standing-issue-manager"),
+        ],
+    )
+    def test_manager_workflows_let_dispatch_inherit_availability(
+        self, workflow_name, agent_name
+    ):
+        content = (self.ROOT / ".github/workflows" / workflow_name).read_text()
+        for forbidden in (
+            "model-availability",
+            "setup-opencode",
+            "needs: availability",
+            "needs.availability.outputs",
+            "available_models:",
+            "cache_issue:",
+        ):
+            assert forbidden not in content
+        assert "uses: ./.github/workflows/opencode.yml" in content
+        assert f"agent: {agent_name}" in content
+        assert "secrets: inherit" in content
+
+    @pytest.mark.parametrize(
+        "agent_file",
+        ["kanban-manager.md", "standing-issue-manager.md"],
+    )
+    def test_manager_agents_pass_determined_availability(self, agent_file):
+        content = (self.ROOT / ".opencode/agent" / agent_file).read_text()
+        assert "gh workflow run opencode.yml" in content
+        assert '-f available_models="$AVAILABLE_MODELS"' in content
+        assert '-f cache_issue="$MODEL_AVAILABILITY_CACHE_ISSUE"' in content
