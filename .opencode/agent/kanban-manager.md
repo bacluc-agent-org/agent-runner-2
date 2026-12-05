@@ -84,9 +84,9 @@ and reconcile identity by canonical URL and issue number. Preserve every valid e
 linked-PR item; remove only confirmed same-issue/same-PR duplicate project items. Add open
 `bacluc-agent/*` and `bacluc/provision-machines` pull requests that name a listed issue in their title, body, or branch, also
 deduplicating by URL, and give them the linked issue's `Kanban Status`. Do not close issues,
-remove valid items, or set `Done`. Immediately after adding every newly added implementation-project item,
-assign the mapped `backlog` option ID on the selected `Kanban Status` field; preserve the
-default `Status` field unchanged. Re-read the resulting project item state after every addition or
+remove valid items, or set `Done`. Immediately after adding every newly added implementation-project issue,
+assign the mapped `backlog` option ID on the selected `Kanban Status` field; linked pull requests inherit the
+linked issue's `Kanban Status`. Preserve the default `Status` field unchanged. Re-read the resulting project item state after every addition or
 other mutation, and use only canonical HTTPS URLs without fragments or trailing slashes for
 identity comparisons.
 Do not add Standing issues or issues that should never be closed.
