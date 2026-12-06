@@ -41,7 +41,7 @@ class Server:
         self.thread.join()
 
 
-def start_proxy(upstream, oauth, access, refresh, caller="caller"):
+def start_proxy(upstream, oauth, access, refresh, caller="caller", extra_env=None):
     env = {
         **os.environ,
         "OPENAI_ACCESS_TOKEN": access,
@@ -51,6 +51,7 @@ def start_proxy(upstream, oauth, access, refresh, caller="caller"):
         "OPENAI_OAUTH_REFRESH_SKEW_MS": "600000",
         "OPENAI_OAUTH_CALLER_KEY": caller,
     }
+    env.update(extra_env or {})
     return subprocess.Popen(
         ["node", "--experimental-strip-types", str(PROXY)],
         cwd=ROOT,
@@ -121,6 +122,129 @@ def test_proxy_refreshes_once_rewrites_codex_and_streams():
             assert state["headers"]["ChatGPT-Account-Id"] == "account-42"
             assert state["headers"]["Originator"] == "opencode"
             assert state["body"] == b'{"model":"gpt-6-luna","stream":true}'
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+def test_proxy_persists_rotated_refresh_token(tmp_path):
+    fresh = token("account-42")
+    rotated = "rotated-refresh-token"
+    persisted = tmp_path / "persisted-token"
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        f"cat > {persisted}\n"
+    )
+    gh.chmod(0o755)
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps(
+                    {
+                        "access_token": fresh,
+                        "refresh_token": rotated,
+                        "expires_in": 3600,
+                    }
+                ).encode()
+            )
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(
+            upstream.url,
+            oauth.url + "/oauth/token",
+            token(expires_at=1),
+            "old-refresh",
+            extra_env={
+                "OPENAI_REFRESH_TOKEN_PERSIST": "1",
+                "GITHUB_REPOSITORY": "owner/repo",
+                "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            },
+        )
+        try:
+            line = process.stdout.readline().strip()
+            import urllib.request
+
+            request = urllib.request.Request(
+                line + "/v1/models",
+                headers={"Authorization": "Bearer caller"},
+            )
+            with urllib.request.urlopen(request) as response:
+                response.read()
+            process.terminate()
+            process.wait(timeout=5)
+            assert persisted.read_text() == rotated
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=5)
+
+
+def test_proxy_forwards_chunked_large_request():
+    payload = b"chunk-" * 200000
+    state = {"body": b""}
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"access_token": token("account")}).encode())
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_POST(self):
+            chunks = []
+            while True:
+                size = int(self.rfile.readline().strip(), 16)
+                if not size:
+                    self.rfile.readline()
+                    break
+                chunks.append(self.rfile.read(size))
+                self.rfile.readline()
+            state["body"] = b"".join(chunks)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(upstream.url, oauth.url + "/oauth/token", token("account"), "refresh")
+        try:
+            line = process.stdout.readline().strip()
+            import http.client
+            from urllib.parse import urlsplit
+
+            address = urlsplit(line)
+            connection = http.client.HTTPConnection(address.hostname, address.port)
+            connection.putrequest("POST", "/v1/responses")
+            connection.putheader("Authorization", "Bearer caller")
+            connection.putheader("Transfer-Encoding", "chunked")
+            connection.endheaders()
+            for offset in range(0, len(payload), 8192):
+                chunk = payload[offset : offset + 8192]
+                connection.send(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+            connection.send(b"0\r\n\r\n")
+            assert connection.getresponse().status == 200
+            assert state["body"] == payload
         finally:
             process.terminate()
             process.wait(timeout=5)

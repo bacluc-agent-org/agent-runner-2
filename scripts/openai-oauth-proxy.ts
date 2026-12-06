@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 
 const upstream = process.env.OPENAI_OAUTH_UPSTREAM ?? "https://chatgpt.com";
@@ -14,7 +15,40 @@ const refreshSkew = Number(process.env.OPENAI_OAUTH_REFRESH_SKEW_MS ?? 300000);
 const accessToken = { value: process.env.OPENAI_ACCESS_TOKEN ?? "" };
 const refreshToken = { value: process.env.OPENAI_REFRESH_TOKEN ?? "" };
 let refreshFlight: Promise<void> | undefined;
+let persistFlight: Promise<void> | undefined;
 let expiresAt = Number(process.env.OPENAI_ACCESS_TOKEN_EXPIRES_AT ?? 0);
+
+function persistRefreshToken(value: string): Promise<void> {
+  if (
+    process.env.OPENAI_REFRESH_TOKEN_PERSIST !== "1" ||
+    !process.env.GITHUB_REPOSITORY
+  )
+    return Promise.resolve();
+  const child = spawn(
+    "gh",
+    [
+      "secret",
+      "set",
+      "CHATGPT_REFRESH_TOKEN",
+      "--repo",
+      process.env.GITHUB_REPOSITORY,
+    ],
+    { stdio: ["pipe", "ignore", "ignore"] },
+  );
+  child.stdin.end(value);
+  return new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code) =>
+      code === 0
+        ? resolve()
+        : reject(
+            new Error(
+              `refresh token persistence failed with exit code ${code}`,
+            ),
+          ),
+    );
+  });
+}
 
 function accountId(value: string): string {
   try {
@@ -67,7 +101,12 @@ async function refresh(): Promise<void> {
   if (!result.access_token)
     throw new Error("OAuth refresh returned no access token");
   accessToken.value = result.access_token;
-  if (result.refresh_token) refreshToken.value = result.refresh_token;
+  if (result.refresh_token) {
+    refreshToken.value = result.refresh_token;
+    persistFlight = (persistFlight ?? Promise.resolve())
+      .then(() => persistRefreshToken(result.refresh_token!))
+      .catch(() => undefined);
+  }
   expiresAt = Date.now() + (Number(result.expires_in) || 3600) * 1000;
 }
 
@@ -101,13 +140,13 @@ const server = createServer(async (request, response) => {
     const body =
       request.method === "GET" || request.method === "HEAD"
         ? undefined
-        : await readBody(request);
+        : request;
     const target = new URL(targetPath(request.url ?? "/"), upstream);
     const headers = new Headers();
     for (const [name, value] of Object.entries(request.headers)) {
       if (
         value &&
-        !["authorization", "host", "content-length", "connection"].includes(
+        !["authorization", "host", "connection", "transfer-encoding"].includes(
           name,
         )
       )
@@ -126,6 +165,7 @@ const server = createServer(async (request, response) => {
       method: request.method,
       headers,
       body,
+      duplex: "half",
     });
     response.writeHead(
       upstreamResponse.status,
@@ -144,17 +184,6 @@ const server = createServer(async (request, response) => {
   }
 });
 
-function readBody(
-  request: import("node:http").IncomingMessage,
-): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    request.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
-    request.on("end", () => resolve(Buffer.concat(chunks)));
-    request.on("error", reject);
-  });
-}
-
 server.listen(0, "127.0.0.1", () => {
   const address = server.address();
   if (address && typeof address !== "string")
@@ -162,4 +191,9 @@ server.listen(0, "127.0.0.1", () => {
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const)
-  process.once(signal, () => server.close(() => process.exit(0)));
+  process.once(signal, () =>
+    server.close(async () => {
+      await persistFlight;
+      process.exit(0);
+    }),
+  );
