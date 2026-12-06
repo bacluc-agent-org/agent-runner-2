@@ -1213,7 +1213,7 @@ class TestProbeModelLogging:
 
         monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         assert model_availability.probe_model("opencode/a-free", str(tmp_path))
-        assert "--standalone" in captured["args"]
+        assert captured["args"] == ["opencode", "run", "--standalone", "--model", "opencode/a-free", model_availability.PROBE_PROMPT]
         assert captured["env"]["OPENCODE_CONFIG_CONTENT"] == '{"plugin":[]}'
 
     def test_failed_openai_probe_logs_diagnostics_without_secrets(self, tmp_path, monkeypatch, capsys):
