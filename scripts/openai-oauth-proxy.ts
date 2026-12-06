@@ -6,7 +6,8 @@ const upstream = process.env.OPENAI_OAUTH_UPSTREAM ?? "https://chatgpt.com";
 const tokenUrl =
   process.env.OPENAI_OAUTH_TOKEN_URL ?? "https://auth.openai.com/oauth/token";
 const clientId =
-  process.env.OPENAI_OAUTH_CLIENT_ID ?? "app_EMoB5dYj5s1M3k5G7J6Q";
+  process.env.OPENAI_OAUTH_CLIENT_ID ?? "app_EMoamEEZ73f0CkXaXp7hrann";
+const version = process.env.OPENCODE_VERSION ?? "2.2.5";
 const callerKey =
   process.env.OPENAI_PROXY_CALLER_KEY ??
   process.env.OPENAI_OAUTH_CALLER_KEY ??
@@ -82,7 +83,7 @@ async function refresh(): Promise<void> {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
-      "User-Agent": "opencode/1.18.32",
+      "User-Agent": `opencode/${version}`,
     },
     body: new URLSearchParams({
       grant_type: "refresh_token",
@@ -124,7 +125,7 @@ async function validAccessToken(): Promise<string> {
 
 function targetPath(path: string): string {
   if (path === "/v1/models")
-    return "/backend-api/codex/models?client_version=1.18.32";
+    return `/backend-api/codex/models?client_version=${version}`;
   if (path.startsWith("/v1/")) return `/backend-api/codex/${path.slice(4)}`;
   return path;
 }
@@ -155,7 +156,7 @@ const server = createServer(async (request, response) => {
     headers.set("Authorization", `Bearer ${token}`);
     headers.set("ChatGPT-Account-Id", accountId(token));
     headers.set("Originator", "opencode");
-    headers.set("User-Agent", "opencode/1.18.32");
+    headers.set("User-Agent", `opencode/${version}`);
     headers.set("x-codex-beta-features", "remote_compaction_v2");
     headers.set(
       "session-id",

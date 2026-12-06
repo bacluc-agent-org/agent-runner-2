@@ -127,6 +127,64 @@ def test_proxy_refreshes_once_rewrites_codex_and_streams():
             process.wait(timeout=5)
 
 
+def test_proxy_uses_canonical_client_id_and_current_opencode_version():
+    state = {"refresh_body": None, "path": None, "headers": None}
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            state["refresh_body"] = self.rfile.read(
+                int(self.headers["Content-Length"])
+            ).decode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps({"access_token": token("account"), "expires_in": 3600}).encode()
+            )
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["path"] = self.path
+            state["headers"] = dict(self.headers)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"data":[]}')
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(
+            upstream.url,
+            oauth.url + "/oauth/token",
+            token(expires_at=1),
+            "refresh",
+        )
+        try:
+            line = process.stdout.readline().strip()
+            import urllib.request
+            from urllib.parse import parse_qs
+
+            request = urllib.request.Request(
+                line + "/v1/models",
+                headers={"Authorization": "Bearer caller"},
+            )
+            with urllib.request.urlopen(request) as response:
+                response.read()
+            assert parse_qs(state["refresh_body"])["client_id"] == [
+                "app_EMoamEEZ73f0CkXaXp7hrann"
+            ]
+            assert state["path"] == "/backend-api/codex/models?client_version=2.2.5"
+            assert state["headers"]["User-Agent"] == "opencode/2.2.5"
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
 def test_proxy_persists_rotated_refresh_token(tmp_path):
     fresh = token("account-42")
     rotated = "rotated-refresh-token"
