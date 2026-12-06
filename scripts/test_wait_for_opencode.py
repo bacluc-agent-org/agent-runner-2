@@ -41,6 +41,12 @@ TIMED_OUT_ORPHAN_STUB = """
 sleep 5
 """
 
+TERM_IGNORING_DELAYED_STUB = """
+trap '' TERM
+(sleep 2; printf 'orphan\\n' > "$RUNNER_TEMP/orphan-marker") &
+sleep 5
+"""
+
 
 def _run(
     tmp_path,
@@ -126,6 +132,19 @@ def test_timed_out_probe_cleans_up_child_processes(tmp_path):
     result = _run(tmp_path, TIMED_OUT_ORPHAN_STUB, 0, probe_timeout=1)
     time.sleep(2.2)
     assert result.returncode == 1
+    assert not (tmp_path / "orphan-marker").exists()
+
+
+def test_term_ignoring_probe_is_killed_after_bounded_grace(tmp_path):
+    result = _run(
+        tmp_path,
+        TERM_IGNORING_DELAYED_STUB,
+        0,
+        wall_timeout=3,
+        probe_timeout=0,
+    )
+    assert result.returncode == 1
+    time.sleep(2.2)
     assert not (tmp_path / "orphan-marker").exists()
 
 

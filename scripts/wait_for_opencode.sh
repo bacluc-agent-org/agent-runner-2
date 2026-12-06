@@ -14,12 +14,16 @@ attempt=0
 sleep_seconds=2
 probe_pid=""
 probe_timeout_seconds="${OPENCODE_PROBE_TIMEOUT_SECONDS:-30}"
+probe_term_grace_seconds=1
 
 cleanup_probe() {
   local pid="$probe_pid"
   [[ -n $pid ]] || return
   kill -TERM -- "-$pid" 2>/dev/null || true
-  wait "$pid" 2>/dev/null || true
+  for ((grace=0; grace < probe_term_grace_seconds * 10; grace++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+  done
   kill -KILL -- "-$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   probe_pid=""
