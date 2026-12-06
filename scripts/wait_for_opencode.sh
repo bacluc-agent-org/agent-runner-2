@@ -15,7 +15,7 @@ sleep_seconds=2
 echo "Waiting for OpenCode CLI up to ${deadline_seconds}s (plugin install can take minutes on a cold cache)"
 while true; do
   attempt=$((attempt + 1))
-  if timeout 30 opencode models > "$out" 2>&1; then
+  if timeout 30 opencode models --standalone > "$out" 2>&1; then
     echo "OpenCode CLI ready after $attempt attempt(s)"
     exit 0
   fi

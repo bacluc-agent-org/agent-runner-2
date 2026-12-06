@@ -6,7 +6,7 @@ SCRIPT = Path(__file__).parents[1] / "scripts/wait_for_opencode.sh"
 
 READY_STUB = """
 calls_file="$RUNNER_TEMP/opencode-calls.txt"
-printf 'call\\n' >> "$calls_file"
+printf '%s\\n' "$*" >> "$calls_file"
 if (( $(($(wc -l < "$calls_file"))) < 2 )); then
   echo "plugin activation still running" >&2
   exit 1
@@ -60,6 +60,10 @@ def test_becomes_ready_on_second_attempt(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "ready after" in result.stdout
     assert _attempts(tmp_path) == 2
+    assert (tmp_path / "opencode-calls.txt").read_text().splitlines() == [
+        "models --standalone",
+        "models --standalone",
+    ]
 
 
 def test_gives_up_at_deadline_and_cats_probe_output(tmp_path):
