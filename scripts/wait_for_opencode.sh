@@ -13,6 +13,7 @@ start=$SECONDS
 attempt=0
 sleep_seconds=2
 probe_pid=""
+probe_timeout_seconds="${OPENCODE_PROBE_TIMEOUT_SECONDS:-30}"
 
 cleanup_probe() {
   local pid="$probe_pid"
@@ -33,9 +34,17 @@ cleanup_on_signal() {
 trap cleanup_on_signal INT TERM
 
 run_probe() {
-  local status
-  setsid --wait timeout 30 opencode models > "$out" 2>&1 &
+  local status probe_start
+  setsid --wait opencode models > "$out" 2>&1 &
   probe_pid=$!
+  probe_start=$SECONDS
+  while kill -0 "$probe_pid" 2>/dev/null; do
+    if ((SECONDS - probe_start >= probe_timeout_seconds)); then
+      cleanup_probe
+      return 124
+    fi
+    sleep 1
+  done
   if wait "$probe_pid"; then
     status=0
   else

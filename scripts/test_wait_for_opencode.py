@@ -36,8 +36,20 @@ ORPHAN_FAILURE_STUB = """
 exit 1
 """
 
+TIMED_OUT_ORPHAN_STUB = """
+(sleep 2; printf 'orphan\\n' > "$RUNNER_TEMP/orphan-marker") &
+sleep 5
+"""
 
-def _run(tmp_path, stub_body, deadline=None, instant_sleep=False, wall_timeout=None):
+
+def _run(
+    tmp_path,
+    stub_body,
+    deadline=None,
+    instant_sleep=False,
+    wall_timeout=None,
+    probe_timeout=None,
+):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     stub = bindir / "opencode"
@@ -54,6 +66,8 @@ def _run(tmp_path, stub_body, deadline=None, instant_sleep=False, wall_timeout=N
         "HOME": str(tmp_path),
         "XDG_DATA_HOME": "",
     }
+    if probe_timeout is not None:
+        env["OPENCODE_PROBE_TIMEOUT_SECONDS"] = str(probe_timeout)
     args = ["bash", str(SCRIPT)]
     if deadline is not None:
         args.append(str(deadline))
@@ -104,6 +118,13 @@ def test_success_probe_cleans_up_child_processes(tmp_path):
 def test_failed_probe_cleans_up_child_processes(tmp_path):
     result = _run(tmp_path, ORPHAN_FAILURE_STUB, 0)
     time.sleep(1.2)
+    assert result.returncode == 1
+    assert not (tmp_path / "orphan-marker").exists()
+
+
+def test_timed_out_probe_cleans_up_child_processes(tmp_path):
+    result = _run(tmp_path, TIMED_OUT_ORPHAN_STUB, 0, probe_timeout=1)
+    time.sleep(2.2)
     assert result.returncode == 1
     assert not (tmp_path / "orphan-marker").exists()
 
