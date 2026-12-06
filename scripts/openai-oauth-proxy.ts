@@ -19,12 +19,13 @@ let refreshFlight: Promise<void> | undefined;
 let persistFlight: Promise<void> | undefined;
 let expiresAt = Number(process.env.OPENAI_ACCESS_TOKEN_EXPIRES_AT ?? 0);
 
-function persistRefreshToken(value: string): Promise<void> {
-  if (
-    process.env.OPENAI_REFRESH_TOKEN_PERSIST !== "1" ||
-    !process.env.GITHUB_REPOSITORY
-  )
-    return Promise.resolve();
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function persistRefreshTokenOnce(value: string): Promise<void> {
+  const ghToken =
+    process.env.BACLUC_AGENT_GITHUB_TOKEN || process.env.GITHUB_TOKEN;
   const child = spawn(
     "gh",
     [
@@ -32,9 +33,12 @@ function persistRefreshToken(value: string): Promise<void> {
       "set",
       "CHATGPT_REFRESH_TOKEN",
       "--repo",
-      process.env.GITHUB_REPOSITORY,
+      process.env.GITHUB_REPOSITORY!,
     ],
-    { stdio: ["pipe", "ignore", "ignore"] },
+    {
+      stdio: ["pipe", "ignore", "ignore"],
+      env: { ...process.env, ...(ghToken ? { GH_TOKEN: ghToken } : {}) },
+    },
   );
   child.stdin.end(value);
   return new Promise((resolve, reject) => {
@@ -49,6 +53,27 @@ function persistRefreshToken(value: string): Promise<void> {
           ),
     );
   });
+}
+
+async function persistRefreshToken(value: string): Promise<void> {
+  if (
+    process.env.OPENAI_REFRESH_TOKEN_PERSIST !== "1" ||
+    !process.env.GITHUB_REPOSITORY
+  )
+    return;
+  const delays = [1000, 2000];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await persistRefreshTokenOnce(value);
+      return;
+    } catch (error) {
+      if (attempt < delays.length) await sleep(delays[attempt]);
+      else
+        console.error(
+          `refresh token persistence failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+    }
+  }
 }
 
 function accountId(value: string): string {
@@ -104,11 +129,15 @@ async function refresh(): Promise<void> {
   accessToken.value = result.access_token;
   if (result.refresh_token) {
     refreshToken.value = result.refresh_token;
-    persistFlight = (persistFlight ?? Promise.resolve())
-      .then(() => persistRefreshToken(result.refresh_token!))
-      .catch(() => undefined);
+    persistFlight = (persistFlight ?? Promise.resolve()).then(() =>
+      persistRefreshToken(result.refresh_token!),
+    );
+    await persistFlight;
   }
-  expiresAt = Date.now() + (Number(result.expires_in) || 3600) * 1000;
+  const expiresIn = Number(result.expires_in);
+  expiresAt =
+    Date.now() +
+    (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600) * 1000;
 }
 
 async function validAccessToken(): Promise<string> {
@@ -124,7 +153,8 @@ async function validAccessToken(): Promise<string> {
 }
 
 function targetPath(path: string): string {
-  if (path === "/v1/models")
+  // /v1/models is rewritten to the Codex backend and always carries client_version; other query params are not preserved.
+  if (path === "/v1/models" || path.startsWith("/v1/models?"))
     return `/backend-api/codex/models?client_version=${version}`;
   if (path.startsWith("/v1/")) return `/backend-api/codex/${path.slice(4)}`;
   return path;
