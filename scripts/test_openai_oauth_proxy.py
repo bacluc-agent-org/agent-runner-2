@@ -503,7 +503,7 @@ def test_proxy_fails_closed_when_refresh_token_persistence_fails(tmp_path):
     refresh_tokens = []
     state = {"upstream_calls": 0}
     gh = tmp_path / "gh"
-    gh.write_text("#!/bin/sh\nexit 1\n")
+    gh.write_text("#!/bin/sh\nexec 0<&-\nexit 1\n")
     gh.chmod(0o755)
 
     class OAuth(BaseHTTPRequestHandler):

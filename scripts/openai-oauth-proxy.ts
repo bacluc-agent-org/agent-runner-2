@@ -13,6 +13,7 @@ const callerKey =
   process.env.OPENAI_OAUTH_CALLER_KEY ??
   "";
 const refreshSkew = Number(process.env.OPENAI_OAUTH_REFRESH_SKEW_MS ?? 300000);
+const PERSIST_TIMEOUT_MS = 30000;
 const accessToken = { value: process.env.OPENAI_ACCESS_TOKEN ?? "" };
 const refreshToken = { value: process.env.OPENAI_REFRESH_TOKEN ?? "" };
 let refreshFlight: Promise<void> | undefined;
@@ -40,18 +41,39 @@ function persistRefreshTokenOnce(value: string): Promise<void> {
       env: { ...process.env, ...(ghToken ? { GH_TOKEN: ghToken } : {}) },
     },
   );
-  child.stdin.end(value);
   return new Promise((resolve, reject) => {
-    child.once("error", reject);
+    let settled = false;
+    const settle = (error?: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve();
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      settle(
+        new Error(
+          `refresh token persistence timed out after ${PERSIST_TIMEOUT_MS}ms`,
+        ),
+      );
+    }, PERSIST_TIMEOUT_MS);
+    child.once("error", settle);
     child.once("exit", (code) =>
-      code === 0
-        ? resolve()
-        : reject(
-            new Error(
+      settle(
+        code === 0
+          ? undefined
+          : new Error(
               `refresh token persistence failed with exit code ${code}`,
             ),
-          ),
+      ),
     );
+    child.stdin.once("error", settle);
+    try {
+      child.stdin.end(value);
+    } catch (error) {
+      settle(error instanceof Error ? error : new Error(String(error)));
+    }
   });
 }
 
