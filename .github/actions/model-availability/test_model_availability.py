@@ -1806,6 +1806,106 @@ class TestRefineIssuesNoCandidates:
         )
 
 
+class TestRefineIssuesStatusHandling:
+    WORKFLOW = Path(__file__).parents[3] / ".github/workflows/refine-issues.yml"
+    VALID_BODY = (
+        "## Goal\n"
+        "Add a bounded evaluator loop to the refine workflow.\n"
+        "\n"
+        "## How to implement\n"
+        "1. Wire the validator into the workflow.\n"
+    )
+
+    @classmethod
+    def _status_block(cls):
+        lines = cls.WORKFLOW.read_text().splitlines()
+        start = next(
+            i
+            for i, line in enumerate(lines)
+            if line.strip() == "if (( tee_status != 0 )); then"
+        )
+        opencode_start = next(
+            i
+            for i in range(start + 1, len(lines))
+            if lines[i].strip() == "if (( opencode_status != 0 )); then"
+        )
+        opencode_end = next(
+            i
+            for i in range(opencode_start, len(lines))
+            if lines[i].strip() == "fi"
+        )
+        return "\n".join(lines[start : opencode_end + 1])
+
+    @staticmethod
+    def _run_status_block(tmp_path, monkeypatch, body, opencode_status):
+        out = tmp_path / "refine-out-458.txt"
+        out.write_text(body)
+        script = "\n".join(
+            [
+                "refined=0",
+                "failed=0",
+                "max_attempts=2",
+                "attempt=1",
+                "number=458",
+                f"out={out}",
+                "ISSUE_REPOSITORY=bacluc-agent/agent-todo",
+                "set +e",
+                'validation_out="$(python3 scripts/validate_refined_issue.py --file "$out" 2>&1)"',
+                "validation_status=$?",
+                "set -e",
+                f"opencode_status={opencode_status}",
+                "tee_status=0",
+                "for ((attempt=1; attempt<=max_attempts; attempt++)); do",
+                TestRefineIssuesStatusHandling._status_block(),
+                "done",
+                "printf 'REFINED=%s FAILED=%s\\n' \"$refined\" \"$failed\"",
+            ]
+        )
+        gh_dir = tmp_path / "gh-bin"
+        gh_dir.mkdir()
+        gh = gh_dir / "gh"
+        gh.write_text("#!/bin/bash\necho \"$*\" >> \"$GH_CALLS_FILE\"\nexit 0\n")
+        gh.chmod(0o755)
+        calls_file = tmp_path / "gh-calls.txt"
+        calls_file.write_text("")
+        monkeypatch.setenv("PATH", f"{gh_dir}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("GH_CALLS_FILE", str(calls_file))
+        return subprocess.run(
+            ["bash", "-Eeuo", "pipefail", "-c", script],
+            capture_output=True,
+            text=True,
+            cwd=str(Path(__file__).parents[3]),
+        )
+
+    def test_timeout_with_valid_draft_is_accepted(self, tmp_path, monkeypatch):
+        result = self._run_status_block(tmp_path, monkeypatch, self.VALID_BODY, opencode_status=124)
+
+        calls = (tmp_path / "gh-calls.txt").read_text().splitlines()
+        assert any("issue edit 458 --body-file" in call for call in calls)
+        assert any("--add-label agent-refined" in call for call in calls)
+        assert result.returncode == 0
+        assert "REFINED=1 FAILED=0" in result.stdout
+        assert (
+            "Issue #458 timed out (opencode=124) but the captured draft passed validation; accepted."
+            in result.stdout
+        )
+
+    def test_timeout_with_invalid_draft_is_rejected(self, tmp_path, monkeypatch):
+        result = self._run_status_block(tmp_path, monkeypatch, "   \n", opencode_status=124)
+
+        calls = (tmp_path / "gh-calls.txt").read_text().splitlines()
+        assert calls == []
+        assert result.returncode == 0
+        assert "REFINED=0 FAILED=1" in result.stdout
+        assert "Refinement failed for issue #458" in result.stderr
+
+    def test_status_block_accept_condition_covers_timeout(self):
+        content = self.WORKFLOW.read_text()
+        assert (
+            "if (( validation_status == 0 && (opencode_status == 0 || opencode_status == 124) )); then" in content
+        )
+
+
 class TestWorkflowOpenRouterSelection:
     WORKFLOWS = [
         ".github/workflows/opencode.yml",
