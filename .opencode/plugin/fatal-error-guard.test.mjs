@@ -1,7 +1,13 @@
 import { classifyEvent } from "../classify.ts";
 import plugin, { messageOf } from "./fatal-error-guard.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import test from "node:test";
 
@@ -426,15 +432,11 @@ test("plugin setup v2: benign event does not exit", async () => {
     cleanup?.();
     exit.restore();
     process.env.RUNNER_TEMP = originalTemp;
-    rmSync(tmp, { recursive: true, force: true });
   }
   assert.equal(exit.code, null);
-  try {
-    readFileSync(markerPath, "utf8");
-    assert.fail("marker should not exist");
-  } catch (e) {
-    assert.ok(true);
-  }
+  const markerExists = existsSync(markerPath);
+  rmSync(tmp, { recursive: true, force: true });
+  assert.equal(markerExists, false);
 });
 
 test("plugin setup v1: client.event.subscribe {stream} exits on fatal", async () => {
