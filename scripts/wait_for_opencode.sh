@@ -12,10 +12,43 @@ plugin_log="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/log/opencode.log"
 start=$SECONDS
 attempt=0
 sleep_seconds=2
+probe_pid=""
+
+cleanup_probe() {
+  local pid="$probe_pid"
+  [[ -n $pid ]] || return
+  kill -TERM -- "-$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  kill -KILL -- "-$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  probe_pid=""
+}
+
+cleanup_on_signal() {
+  local status=$?
+  cleanup_probe
+  exit "$status"
+}
+
+trap cleanup_on_signal INT TERM
+
+run_probe() {
+  local status
+  setsid --wait timeout 30 opencode models > "$out" 2>&1 &
+  probe_pid=$!
+  if wait "$probe_pid"; then
+    status=0
+  else
+    status=$?
+  fi
+  cleanup_probe
+  return "$status"
+}
+
 echo "Waiting for OpenCode CLI up to ${deadline_seconds}s (plugin install can take minutes on a cold cache)"
 while true; do
   attempt=$((attempt + 1))
-  if timeout 30 opencode models > "$out" 2>&1; then
+  if run_probe; then
     echo "OpenCode CLI ready after $attempt attempt(s)"
     exit 0
   fi

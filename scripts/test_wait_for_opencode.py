@@ -1,4 +1,5 @@
 import os
+import time
 from pathlib import Path
 from subprocess import run
 
@@ -22,6 +23,16 @@ exit 1
 RECORDING_FAILING_STUB = """
 printf 'call\\n' >> "$RUNNER_TEMP/opencode-calls.txt"
 echo "DISTINCTIVE-PROBE-ERROR: Location plugins did not finish activating" >&2
+exit 1
+"""
+
+ORPHAN_SUCCESS_STUB = """
+(sleep 1; printf 'orphan\\n' > "$RUNNER_TEMP/orphan-marker") &
+exit 0
+"""
+
+ORPHAN_FAILURE_STUB = """
+(sleep 1; printf 'orphan\\n' > "$RUNNER_TEMP/orphan-marker") &
 exit 1
 """
 
@@ -81,6 +92,20 @@ def test_default_budget_is_600_seconds(tmp_path):
     result = _run(tmp_path, FAILING_STUB, wall_timeout=2)
     assert result.returncode == 124
     assert "up to 600s" in result.stdout
+
+
+def test_success_probe_cleans_up_child_processes(tmp_path):
+    result = _run(tmp_path, ORPHAN_SUCCESS_STUB, 30)
+    time.sleep(1.2)
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "orphan-marker").exists()
+
+
+def test_failed_probe_cleans_up_child_processes(tmp_path):
+    result = _run(tmp_path, ORPHAN_FAILURE_STUB, 0)
+    time.sleep(1.2)
+    assert result.returncode == 1
+    assert not (tmp_path / "orphan-marker").exists()
 
 
 def test_surfaces_plugin_install_errors_but_not_the_rest_of_the_log(tmp_path):
