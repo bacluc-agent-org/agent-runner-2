@@ -64,6 +64,11 @@ on:
         required: false
         type: number
         default: 120
+      no_output_timeout_minutes:
+        description: Abort the coordinator when it produces no output or storage writes for this many minutes
+        required: false
+        type: number
+        default: 15
       discovery_timeout_minutes:
         description: Model discovery timeout in minutes
         required: false
@@ -94,6 +99,11 @@ on:
         required: false
         type: number
         default: 120
+      no_output_timeout_minutes:
+        description: Abort the coordinator when it produces no output or storage writes for this many minutes
+        required: false
+        type: number
+        default: 15
       agent:
         description: OpenCode agent to run
         required: false
@@ -542,6 +552,7 @@ jobs:
           AVAILABLE_MODELS: ${{ steps.model-availability.outputs.available-models }}
           MODEL: ${{ steps.select-model.outputs.model }}
           COORDINATOR_TIMEOUT: ${{ inputs.timeout_minutes || 120 }}
+          NO_OUTPUT_TIMEOUT: ${{ inputs.no_output_timeout_minutes || 15 }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           BACLUC_AGENT_GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           OPENCODE_FATAL_STAGE: coordinator
@@ -623,16 +634,91 @@ jobs:
           if [[ ! -s "$RUNNER_TEMP/runner-diagnostics.python.pid" ]]; then
             exit 1
           fi
+          coordinator_out="$RUNNER_TEMP/coordinator.out"
+          coordinator_fifo="$RUNNER_TEMP/coordinator.fifo"
+          coordinator_pidfile="$RUNNER_TEMP/coordinator.pid"
+          rm -f "$coordinator_out" "$coordinator_fifo" "$coordinator_pidfile"
+          mkfifo "$coordinator_fifo"
+          tee "$coordinator_out" < "$coordinator_fifo" &
+          coordinator_tee_pid=$!
           set +e
-          timeout "${COORDINATOR_TIMEOUT}m" opencode run "${coordinator_standalone_args[@]}" --agent coordinator --model "$MODEL" --title "$coordinator_session_title" "$PROMPT" 2>&1 | tee "$RUNNER_TEMP/coordinator.out"
-          coordinator_statuses=("${PIPESTATUS[@]}")
-          printf '::%s::\n' "$stop_token"
-          coordinator_status=${coordinator_statuses[0]}
-          coordinator_tee_status=${coordinator_statuses[1]}
+          # Not wrapped in GNU timeout: timeout would own the process group, so the
+          # watchdog's kill -- -$coordinator_pid would miss opencode. The wrapper
+          # execs opencode and stays the setsid group leader, so pgrep -P reports
+          # only real children and a silent parent running a live task subagent
+          # is spared; the loop below owns the total timeout instead (job
+          # timeout-minutes is the outer net).
+          # shellcheck disable=SC2016
+          setsid bash -c 'printf "%s\n" "$$" > "$1"; shift; exec "$@"' _ "$coordinator_pidfile" \
+            opencode run "${coordinator_standalone_args[@]}" --agent coordinator --model "$MODEL" --title "$coordinator_session_title" "$PROMPT" > "$coordinator_fifo" 2>&1 &
+          coordinator_pid=$!
+          # shortcut: any storage change counts as coordinator progress; scope the
+          # check to the coordinator-run session from the storage info files if
+          # unrelated opencode sessions ever share this runner.
+          coordinator_storage_dir="$HOME/.local/share/opencode/storage"
+          progress_signature() {
+            local out storage
+            out=$(stat -c '%s %Y' "$coordinator_out" 2>/dev/null) || out='0 0'
+            storage=$(find "$coordinator_storage_dir" -type f -printf '%T@\n' 2>/dev/null |
+              awk 'BEGIN { max = 0 } $1 > max { max = $1 } END { printf "%s", max }') || storage=0
+            printf '%s %s\n' "$out" "$storage"
+          }
+          # Test knob: production polls every 30 s.
+          watchdog_poll_seconds="${WATCHDOG_POLL_SECONDS:-30}"
+          # awk keeps fractional minutes usable (a dispatch value like 0.03 works as ~2 s).
+          no_output_grace_seconds=$(awk -v minutes="${NO_OUTPUT_TIMEOUT:-15}" 'BEGIN { s = minutes * 60; printf "%d", (s < 1 ? 1 : int(s + 0.5)) }')
+          coordinator_total_seconds=$(awk -v minutes="${COORDINATOR_TIMEOUT:-120}" 'BEGIN { s = minutes * 60; printf "%d", (s < 1 ? 1 : int(s + 0.5)) }')
+          watchdog_started_at=$(date +%s)
+          last_progress_at=$watchdog_started_at
+          last_signature=$(progress_signature)
+          failure=''
+          while :; do
+            kill -0 "$coordinator_pid" 2>/dev/null || break
+            sleep "$watchdog_poll_seconds"
+            kill -0 "$coordinator_pid" 2>/dev/null || break
+            now=$(date +%s)
+            if (( now - watchdog_started_at >= coordinator_total_seconds )); then
+              failure=timeout
+              break
+            fi
+            signature=$(progress_signature)
+            if [[ "$signature" != "$last_signature" ]]; then
+              last_signature="$signature"
+              last_progress_at=$now
+            elif (( now - last_progress_at >= no_output_grace_seconds )) && ! pgrep -P "$coordinator_pid" > /dev/null 2>&1; then
+              failure=zero-progress
+              break
+            fi
+          done
+          if [[ -n "$failure" ]] && kill -0 "$coordinator_pid" 2>/dev/null; then
+            kill -TERM -- "-$coordinator_pid" 2>/dev/null || kill -TERM "$coordinator_pid" 2>/dev/null || true
+            for _ in {1..10}; do
+              kill -0 -- "-$coordinator_pid" 2>/dev/null || break
+              sleep 1
+            done
+            kill -KILL -- "-$coordinator_pid" 2>/dev/null || true
+          fi
+          wait "$coordinator_pid"
+          coordinator_status=$?
+          wait "$coordinator_tee_pid"
+          coordinator_tee_status=$?
+          rm -f "$coordinator_fifo"
+          if [[ -n "$failure" ]]; then
+            coordinator_status=124
+          fi
           set -e
+          printf '::%s::\n' "$stop_token"
           printf 'Coordinator statuses: opencode=%s tee=%s\n' "$coordinator_status" "$coordinator_tee_status"
           echo "coordinator_status=${coordinator_status}" >> "$GITHUB_OUTPUT"
           echo "coordinator_tee_status=${coordinator_tee_status}" >> "$GITHUB_OUTPUT"
+          if [[ "$failure" == zero-progress ]]; then
+            elapsed_minutes=$(( ($(date +%s) - watchdog_started_at) / 60 ))
+            last_output_bytes=$(stat -c %s "$coordinator_out" 2>/dev/null || printf 0)
+            printf '::error::coordinator zero-progress after %sm (grace=%sm, model=%s, session=%s, last_output_bytes=%s)\n' \
+              "$elapsed_minutes" "${NO_OUTPUT_TIMEOUT:-15}" "$MODEL" "$coordinator_session_title" "$last_output_bytes"
+            echo "failure_mode=zero-progress" >> "$GITHUB_OUTPUT"
+            exit 124
+          fi
           if ((coordinator_status == 124)); then
             echo "failure_mode=timeout" >> "$GITHUB_OUTPUT"
           fi
