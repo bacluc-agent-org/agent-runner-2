@@ -62,11 +62,13 @@ async function persistRefreshToken(value: string): Promise<void> {
   )
     return;
   const delays = [1000, 2000];
+  let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       await persistRefreshTokenOnce(value);
       return;
     } catch (error) {
+      lastError = error;
       if (attempt < delays.length) await sleep(delays[attempt]);
       else
         console.error(
@@ -74,6 +76,9 @@ async function persistRefreshToken(value: string): Promise<void> {
         );
     }
   }
+  throw new Error(
+    `refresh token persistence failed: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+  );
 }
 
 function accountId(value: string): string {
@@ -126,14 +131,15 @@ async function refresh(): Promise<void> {
   };
   if (!result.access_token)
     throw new Error("OAuth refresh returned no access token");
-  accessToken.value = result.access_token;
   if (result.refresh_token) {
-    refreshToken.value = result.refresh_token;
-    persistFlight = (persistFlight ?? Promise.resolve()).then(() =>
+    const persist = (persistFlight ?? Promise.resolve()).then(() =>
       persistRefreshToken(result.refresh_token!),
     );
-    await persistFlight;
+    persistFlight = persist.catch(() => {});
+    await persist;
+    refreshToken.value = result.refresh_token;
   }
+  accessToken.value = result.access_token;
   const expiresIn = Number(result.expires_in);
   expiresAt =
     Date.now() +

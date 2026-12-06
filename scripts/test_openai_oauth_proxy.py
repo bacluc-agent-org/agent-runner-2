@@ -7,6 +7,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import pytest
 
@@ -493,6 +494,74 @@ def test_proxy_forwards_chunked_large_request():
             connection.send(b"0\r\n\r\n")
             assert connection.getresponse().status == 200
             assert state["body"] == payload
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+def test_proxy_fails_closed_when_refresh_token_persistence_fails(tmp_path):
+    refresh_tokens = []
+    state = {"upstream_calls": 0}
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\nexit 1\n")
+    gh.chmod(0o755)
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            refresh_tokens.append(parse_qs(body)["refresh_token"][0])
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps(
+                    {
+                        "access_token": token("account"),
+                        "refresh_token": "rotated-refresh-token",
+                        "expires_in": 3600,
+                    }
+                ).encode()
+            )
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["upstream_calls"] += 1
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(
+            upstream.url,
+            oauth.url + "/oauth/token",
+            token(expires_at=1),
+            "old-refresh",
+            extra_env={
+                "OPENAI_REFRESH_TOKEN_PERSIST": "1",
+                "GITHUB_REPOSITORY": "owner/repo",
+                "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            },
+        )
+        try:
+            line = process.stdout.readline().strip()
+            import urllib.error
+            import urllib.request
+
+            for _ in range(2):
+                request = urllib.request.Request(
+                    line + "/v1/models",
+                    headers={"Authorization": "Bearer caller"},
+                )
+                with pytest.raises(urllib.error.HTTPError) as err:
+                    urllib.request.urlopen(request)
+                assert err.value.code == 502
+            assert refresh_tokens == ["old-refresh", "old-refresh"]
+            assert state["upstream_calls"] == 0
         finally:
             process.terminate()
             process.wait(timeout=5)
