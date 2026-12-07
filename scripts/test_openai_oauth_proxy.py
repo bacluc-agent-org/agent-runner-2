@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -587,3 +588,88 @@ def test_proxy_fails_closed_when_refresh_token_persistence_fails(tmp_path):
         finally:
             process.terminate()
             process.wait(timeout=5)
+
+
+def one_request(access, refresh, skew_env):
+    """Start the proxy, forward one GET /v1/models, return observed state."""
+    state = {"refreshes": 0, "authorization": None}
+    fresh = token("account-42", expires_at=int(time.time()) + 3600)
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            state["refreshes"] += 1
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps({"access_token": fresh, "expires_in": 3600}).encode()
+            )
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["authorization"] = self.headers.get("Authorization")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"data":[]}')
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(
+            upstream.url,
+            oauth.url + "/oauth/token",
+            access,
+            refresh,
+            extra_env={"OPENAI_OAUTH_REFRESH_SKEW_MS": skew_env},
+        )
+        try:
+            line = process.stdout.readline().strip()
+            assert line.startswith("http://127.0.0.1:")
+            import urllib.request
+
+            request = urllib.request.Request(
+                line + "/v1/models",
+                headers={"Authorization": "Bearer caller"},
+            )
+            with urllib.request.urlopen(request) as response:
+                response.read()
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+    return state, fresh
+
+
+def test_proxy_uses_exact_skew_override():
+    # A 60s override must beat the 5-10min randomness: 120s left -> no refresh.
+    access = token("account", expires_at=int(time.time()) + 120)
+    state, _ = one_request(access, "refresh", "60000")
+    assert state["refreshes"] == 0
+    assert state["authorization"] == f"Bearer {access}"
+
+
+def test_proxy_random_skew_refreshes_within_min_bound():
+    # Empty skew env counts as unset; 250s is below the 300s min skew.
+    access = token("account", expires_at=int(time.time()) + 250)
+    state, fresh = one_request(access, "refresh", "")
+    assert state["refreshes"] == 1
+    assert state["authorization"] == f"Bearer {fresh}"
+
+
+def test_proxy_random_skew_waits_beyond_max_bound():
+    # 650s is above the 600s max random skew, so any draw keeps the token.
+    access = token("account", expires_at=int(time.time()) + 650)
+    state, _ = one_request(access, "refresh", "")
+    assert state["refreshes"] == 0
+    assert state["authorization"] == f"Bearer {access}"
+
+
+def test_proxy_refreshes_when_access_token_empty():
+    # An empty access token has no parseable exp, so it must refresh on demand.
+    state, fresh = one_request("", "valid-refresh", "600000")
+    assert state["refreshes"] == 1
+    assert state["authorization"] == f"Bearer {fresh}"
