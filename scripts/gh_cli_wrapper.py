@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import json
 
 
 def deny(reason):
@@ -132,7 +133,10 @@ def validate_api(args):
         endpoint = endpoint.removeprefix("/")
     path, query, _ = endpoint.partition("?")
     path = path.rstrip("/")
-    if path.lower() == "graphql":
+    if endpoint != "graphql":
+        if path.lower() == "graphql":
+            deny("GraphQL requires the canonical graphql endpoint")
+    if path == "graphql":
         validate_graphql(parsed)
         return
     if not re.fullmatch(r"[A-Za-z0-9_{}.-]+(?:/[A-Za-z0-9_{}.-]+)*", path) or any(
@@ -166,44 +170,69 @@ def validate_api(args):
 
 
 def validate_graphql(parsed):
+    if set(parsed) - {"body", "method"} or parsed.get("method", ["POST"]) != ["POST"]:
+        deny("GraphQL accepts only the canonical POST fields")
     fields = parsed.get("body", [])
-    queries = [value.partition("=")[2] for value in fields if value.startswith("query=")]
-    if len(queries) != 1 or len(fields) != len(queries):
-        deny("GraphQL requires one project-v2 query field")
-    query = queries[0]
-    token_query = re.sub(r'"(?:\\.|[^"\\])*"', "STRING", query)
-    token_query = re.sub(
-        r"(?P<key>projectId|itemId|afterId)(?P<separator>\s*:\s*)[A-Za-z_][A-Za-z0-9_-]*",
-        r"\g<key>\g<separator>VALUE",
-        token_query,
+    values = {}
+    for field in fields:
+        key, separator, value = field.partition("=")
+        if not separator or key not in {"query", "variables"} or key in values:
+            deny("GraphQL accepts exactly one query and one variables field")
+        values[key] = value
+    if set(values) != {"query", "variables"}:
+        deny("GraphQL requires query and variables fields")
+    try:
+        def reject_duplicate_pairs(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate variable")
+                result[key] = value
+            return result
+
+        variables = json.loads(values["variables"], object_pairs_hook=reject_duplicate_pairs)
+    except (TypeError, ValueError):
+        deny("GraphQL variables must be a JSON object")
+    if not isinstance(variables, dict):
+        deny("GraphQL variables must be a JSON object")
+
+    def tokens(text):
+        pattern = re.compile(r"\$?[A-Za-z_][A-Za-z0-9_]*|[0-9]+|\.\.\.|[{}():!,]")
+        result = []
+        end = 0
+        for match in pattern.finditer(text):
+            if text[end:match.start()].strip():
+                deny("malformed GraphQL document")
+            result.append(match.group())
+            end = match.end()
+        if text[end:].strip():
+            deny("malformed GraphQL document")
+        return result
+
+    query = tokens(values["query"])
+    read_shape = tokens(
+        "query($organization: String!, $projectNumber: Int!, $after: String) { "
+        "organization(login: $organization) { projectV2(number: $projectNumber) { "
+        "items(first: 100, after: $after) { nodes { id fieldValues(first: 20) { nodes { "
+        "... on ProjectV2ItemFieldSingleSelectValue { field { ... on ProjectV2SingleSelectField { "
+        "name } } name optionId } } } pageInfo { hasNextPage endCursor } } } } }"
     )
-    tokens = re.findall(r"[A-Za-z_][A-Za-z0-9_]*|\$|\.\.\.|[{}():,!]", token_query)
-    allowed = {
-        "ProjectV2", "ProjectV2Item", "ProjectV2ItemFieldSingleSelectValue", "ProjectV2SingleSelectField",
-        "ProjectV2FieldConfiguration", "organization", "projectV2", "node", "query", "mutation",
-        "updateProjectV2ItemPosition", "id", "number", "login", "items", "nodes", "pageInfo",
-        "hasNextPage", "endCursor", "first", "after", "fieldValues", "field", "name", "optionId",
-        "input", "projectId", "itemId", "afterId", "STRING", "VALUE", "...",
-        "projectV2Item", "null", "on", "{", "}", "(", ")", ":", ",", "!",
-    }
-    if not tokens or any(token not in allowed for token in tokens):
-        deny("only canonical project-v2 GraphQL operations are supported")
-    if "$" in tokens:
-        deny("GraphQL variables are not supported")
-    if "mutation" in tokens:
-        expected = re.fullmatch(
-            r'\s*mutation\s*\{\s*updateProjectV2ItemPosition\s*\(\s*input\s*:\s*\{\s*'
-            r'projectId\s*:\s*[^\s,}]+\s*,\s*itemId\s*:\s*[^\s,}]+\s*,\s*'
-            r'afterId\s*:\s*(?:null|[^\s,}]+)\s*\}\s*\)\s*\{\s*'
-            r'projectV2Item\s*\{\s*id\s*\}\s*\}\s*\}\s*', query
-        )
-        if not expected:
-            deny("only updateProjectV2ItemPosition is supported")
+    mutation_shape = tokens(
+        "mutation($projectId: ID!, $itemId: ID!, $afterId: ID) { updateProjectV2ItemPosition("
+        "input: { projectId: $projectId, itemId: $itemId, afterId: $afterId }) { "
+        "projectV2Item { id } } }"
+    )
+    if query == read_shape:
+        expected = {"organization", "projectNumber", "after"}
+        if set(variables) != expected or not isinstance(variables["organization"], str) or not isinstance(variables["projectNumber"], int) or isinstance(variables["projectNumber"], bool) or not (variables["after"] is None or isinstance(variables["after"], str)):
+            deny("project-v2 query variables are malformed or not exactly approved")
         return
-    if not query.lstrip().startswith("query") or not {
-        "organization", "projectV2", "items", "nodes", "pageInfo", "after"
-    }.issubset(tokens):
-        deny("only project-v2 item order and priority queries are supported")
+    if query == mutation_shape:
+        expected = {"projectId", "itemId", "afterId"}
+        if set(variables) != expected or any(not isinstance(variables[key], str) for key in ("projectId", "itemId")) or not (variables["afterId"] is None or isinstance(variables["afterId"], str)):
+            deny("project-v2 mutation variables are malformed or not exactly approved")
+        return
+    deny("only the canonical project-v2 item order and priority operations are supported")
 
 
 def main():
