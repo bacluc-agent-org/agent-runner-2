@@ -43,16 +43,19 @@ class Server:
         self.thread.join()
 
 
-def start_proxy(upstream, oauth, access, refresh, caller="caller", extra_env=None):
+def start_proxy(
+    upstream, oauth, access, refresh, caller="caller", extra_env=None, skew_env="600000"
+):
     env = {
         **os.environ,
         "OPENAI_ACCESS_TOKEN": access,
         "OPENAI_REFRESH_TOKEN": refresh,
         "OPENAI_OAUTH_UPSTREAM": upstream,
         "OPENAI_OAUTH_TOKEN_URL": oauth,
-        "OPENAI_OAUTH_REFRESH_SKEW_MS": "600000",
         "OPENAI_OAUTH_CALLER_KEY": caller,
     }
+    if skew_env is not None:
+        env["OPENAI_OAUTH_REFRESH_SKEW_MS"] = skew_env
     # Live runner jobs export the real proxy's settings via GITHUB_ENV; without
     # this the proxy's fallback chain ignores the test values below.
     for name in (
@@ -592,7 +595,7 @@ def test_proxy_fails_closed_when_refresh_token_persistence_fails(tmp_path):
 
 def one_request(access, refresh, skew_env):
     """Start the proxy, forward one GET /v1/models, return observed state."""
-    state = {"refreshes": 0, "authorization": None}
+    state = {"refreshes": 0, "authorization": None, "account": None}
     fresh = token("account-42", expires_at=int(time.time()) + 3600)
 
     class OAuth(BaseHTTPRequestHandler):
@@ -611,6 +614,7 @@ def one_request(access, refresh, skew_env):
     class Upstream(BaseHTTPRequestHandler):
         def do_GET(self):
             state["authorization"] = self.headers.get("Authorization")
+            state["account"] = self.headers.get("ChatGPT-Account-Id")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -625,7 +629,10 @@ def one_request(access, refresh, skew_env):
             oauth.url + "/oauth/token",
             access,
             refresh,
-            extra_env={"OPENAI_OAUTH_REFRESH_SKEW_MS": skew_env},
+            extra_env=(
+                {} if skew_env is None else {"OPENAI_OAUTH_REFRESH_SKEW_MS": skew_env}
+            ),
+            skew_env=skew_env,
         )
         try:
             line = process.stdout.readline().strip()
@@ -653,9 +660,9 @@ def test_proxy_uses_exact_skew_override():
 
 
 def test_proxy_random_skew_refreshes_within_min_bound():
-    # Empty skew env counts as unset; 250s is below the 300s min skew.
+    # 250s is below the 300s minimum default skew.
     access = token("account", expires_at=int(time.time()) + 250)
-    state, fresh = one_request(access, "refresh", "")
+    state, fresh = one_request(access, "refresh", None)
     assert state["refreshes"] == 1
     assert state["authorization"] == f"Bearer {fresh}"
 
@@ -663,7 +670,7 @@ def test_proxy_random_skew_refreshes_within_min_bound():
 def test_proxy_random_skew_waits_beyond_max_bound():
     # 650s is above the 600s max random skew, so any draw keeps the token.
     access = token("account", expires_at=int(time.time()) + 650)
-    state, _ = one_request(access, "refresh", "")
+    state, _ = one_request(access, "refresh", None)
     assert state["refreshes"] == 0
     assert state["authorization"] == f"Bearer {access}"
 
@@ -673,3 +680,26 @@ def test_proxy_refreshes_when_access_token_empty():
     state, fresh = one_request("", "valid-refresh", "600000")
     assert state["refreshes"] == 1
     assert state["authorization"] == f"Bearer {fresh}"
+    assert state["account"] == "account-42"
+
+
+def test_proxy_reports_random_default_and_exact_skew_override():
+    for skew_env, expected in ((None, None), ("600000", 600000)):
+        process = start_proxy(
+            "http://127.0.0.1:1",
+            "http://127.0.0.1:1/oauth/token",
+            "",
+            "",
+            skew_env=skew_env,
+        )
+        try:
+            assert process.stdout.readline().strip().startswith("http://127.0.0.1:")
+            line = process.stderr.readline().strip()
+            value = int(line.split(": ", 1)[1][:-2])
+            if expected is None:
+                assert 300000 <= value <= 600000
+            else:
+                assert value == expected
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
