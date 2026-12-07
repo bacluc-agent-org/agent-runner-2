@@ -695,6 +695,7 @@ def test_proxy_reports_random_default_and_exact_skew_override():
         try:
             assert process.stdout.readline().strip().startswith("http://127.0.0.1:")
             line = process.stderr.readline().strip()
+            assert line.startswith("openai oauth proxy refresh skew: ")
             value = int(line.split(": ", 1)[1][:-2])
             if expected is None:
                 assert 300000 <= value <= 600000
