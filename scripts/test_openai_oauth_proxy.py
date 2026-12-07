@@ -388,7 +388,7 @@ def test_proxy_persists_rotated_refresh_token_before_request_completes(tmp_path)
 
     class Upstream(BaseHTTPRequestHandler):
         def do_GET(self):
-            state["persisted_at_request"] = persisted_refresh.exists() and persisted_access.exists()
+            state["persisted_at_request"] = persisted_refresh.exists()
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"ok")
@@ -420,6 +420,8 @@ def test_proxy_persists_rotated_refresh_token_before_request_completes(tmp_path)
             with urllib.request.urlopen(request) as response:
                 assert response.read() == b"ok"
             assert state["persisted_at_request"] is True
+            process.terminate()
+            process.wait(timeout=5)
             assert persisted_access.read_text() == fresh
             assert persisted_refresh.read_text() == rotated
             args = args_log.read_text()
@@ -473,6 +475,60 @@ def test_proxy_rejects_missing_or_wrong_caller_key():
                 with pytest.raises(urllib.error.HTTPError) as err:
                     urllib.request.urlopen(request)
                 assert err.value.code == 401
+            assert state["upstream_calls"] == 0
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+@pytest.mark.parametrize(
+    ("access", "oauth_status"),
+    [("", 401), (token("account", expires_at=1), 500)],
+)
+def test_proxy_returns_502_when_on_demand_refresh_fails(access, oauth_status):
+    state = {"oauth_calls": 0, "upstream_calls": 0}
+
+    class OAuth(BaseHTTPRequestHandler):
+        def do_POST(self):
+            state["oauth_calls"] += 1
+            self.send_response(oauth_status)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    class Upstream(BaseHTTPRequestHandler):
+        def do_GET(self):
+            state["upstream_calls"] += 1
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with Server(OAuth) as oauth, Server(Upstream) as upstream:
+        process = start_proxy(
+            upstream.url,
+            oauth.url + "/oauth/token",
+            access,
+            "refresh",
+            extra_env={"OPENAI_OAUTH_REFRESH_SKEW_MS": "600000"},
+        )
+        try:
+            line = process.stdout.readline().strip()
+            import urllib.error
+            import urllib.request
+
+            for _ in range(2):
+                request = urllib.request.Request(
+                    line + "/v1/models",
+                    headers={"Authorization": "Bearer caller"},
+                )
+                with pytest.raises(urllib.error.HTTPError) as err:
+                    urllib.request.urlopen(request)
+                assert err.value.code == 502
+                assert process.poll() is None
+            assert state["oauth_calls"] == 2
             assert state["upstream_calls"] == 0
         finally:
             process.terminate()

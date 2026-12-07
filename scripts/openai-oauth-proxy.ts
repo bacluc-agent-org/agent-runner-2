@@ -161,13 +161,10 @@ async function refresh(): Promise<void> {
     await persist;
     refreshToken.value = result.refresh_token;
   }
-  const persistAccess = persistSecret(
-    "CHATGPT_ACCESS_TOKEN",
-    result.access_token,
-  ).catch((error) =>
-    console.error(error instanceof Error ? error.message : String(error)),
+  const persistAccess = (persistFlight ?? Promise.resolve()).then(() =>
+    persistSecret("CHATGPT_ACCESS_TOKEN", result.access_token),
   );
-  await persistAccess;
+  persistFlight = persistAccess.catch(() => {});
   accessToken.value = result.access_token;
   const expiresIn = Number(result.expires_in);
   expiresAt =
