@@ -56,6 +56,26 @@ def verify_installed():
             assert result.returncode != 0, denied
             assert "gh cli wrapper:" in result.stderr, denied
             assert not log.exists(), denied
+        forwarded = ["api", "repos/ecamp/ecamp3/forks", "-XPOST"]
+        result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *forwarded],
+                                cwd=directory, env=env, input="", capture_output=True, text=True)
+        assert result.returncode == 23, result.stderr
+        assert json.loads(result.stdout) == {"argv": forwarded, "stdin": ""}
+        assert result.stderr == "backend stderr\n"
+        assert log.read_text().splitlines() == [json.dumps(forwarded)]
+        print("Installed wrapper probe: api repos/ecamp/ecamp3/forks -XPOST — FORWARDED")
+        log.unlink()
+        for denied in (
+            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "-forganization=outsider-org"],
+            ["issue", "comment", "1", "-R", "ecamp/ecamp3", "--body", "x"],
+        ):
+            result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *denied],
+                                    cwd=directory, env=env, capture_output=True, text=True)
+            assert result.returncode != 0, denied
+            assert "gh cli wrapper:" in result.stderr, denied
+            assert not log.exists(), denied
+            probe = " ".join(denied)
+            print(f"Installed wrapper probe: {probe} — DENIED")
     print("Installed composite wrapper: forwarding and historical denial passed")
 
 
@@ -128,18 +148,28 @@ class CliWrapperTest(unittest.TestCase):
         self.call(["api", "repos/BacLuc/r/contents/", "--jq", ".[].name"])
         self.call(["api", "graphql", "-XGET"], False)
         self.call(["api", "repos/BacLuc/r/pulls", "-f", "body=--hostname=evil.com", "--hostname=github.com"])
+
+    def test_api_forks_destination_denied(self):
+        endpoint = "repos/ecamp/ecamp3/forks"
         for argv in (
-            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "-forganization=outsider-org"],
-            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "-Forganization=evil-org"],
-            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "--input", "-"],
-            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "--input=-"],
-            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "--organization=bacluc-agent-org"],
+            ["api", endpoint, "-XPOST", "-forganization=outsider-org"],
+            ["api", endpoint, "-XPOST", "-Forganization=evil-org"],
+            ["api", endpoint, "-XPOST", "--field=organization=outsider-org"],
+            ["api", endpoint, "-XPOST", "--field=Organization=evil"],
+            ["api", endpoint, "-XPOST", "-forganization=BacLuc", "-forganization=outsider-org"],
+            ["api", endpoint, "-XPOST", "-forganization="],
+            ["api", endpoint, "-XPOST", "--input", "-"],
         ):
             self.call(argv, False)
+
+    def test_api_forks_destination_allowed(self):
+        endpoint = "repos/ecamp/ecamp3/forks"
         for argv in (
-            ["api", "repos/ecamp/ecamp3/forks", "-XPOST"],
-            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "-forganization=BacLuc"],
-            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "--field=organization=bacluc-agent-org"],
+            ["api", endpoint, "-XPOST"],
+            ["api", endpoint, "-XPOST", "-forganization=BacLuc"],
+            ["api", endpoint, "-XPOST", "-F", "organization=BacLuc"],
+            ["api", endpoint, "-XPOST", "-forganization=bacluc-agent-org"],
+            ["api", endpoint, "-XPOST", "-forganization=BaClUc-AgEnT"],
         ):
             self.call(argv)
 
@@ -306,6 +336,12 @@ class CliWrapperTest(unittest.TestCase):
         result = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--verify-installed"],
                                 env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+        for verdict in (
+            "Installed wrapper probe: api repos/ecamp/ecamp3/forks -XPOST — FORWARDED",
+            "Installed wrapper probe: api repos/ecamp/ecamp3/forks -XPOST -forganization=outsider-org — DENIED",
+            "Installed wrapper probe: issue comment 1 -R ecamp/ecamp3 --body x — DENIED",
+        ):
+            self.assertIn(verdict, result.stdout)
 
     def test_installer_recursion_and_missing_backend(self):
         result = subprocess.run(["bash", str(ROOT / "scripts/install-gh-cli-wrapper.sh")],
