@@ -1457,15 +1457,18 @@ class TestOpencodeWhitelist:
 
 
 class TestModelAvailabilityAction:
-    def test_oauth_is_refreshed_outside_opencode_and_routed_through_loopback_proxy(self):
+    def test_oauth_is_seeded_and_routed_through_loopback_proxy(self):
         root = Path(__file__).parents[3]
         setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
         assert "umask 077" in setup
-        assert "python3 scripts/refresh-token.py" in setup
+        assert "refresh-token.py" not in setup
+        assert "OPENAI_REFRESH_TOKEN_PERSIST=1" in setup
+        assert "ChatGPT OAuth credentials are not configured; skipping OpenAI proxy startup" in setup
         assert "node --experimental-strip-types scripts/openai-oauth-proxy.ts" in setup
         assert "OPENAI_PROXY_CALLER_KEY" in setup
-        assert "CHATGPT_ACCESS_TOKEN" in setup
-        assert "CHATGPT_REFRESH_TOKEN" in setup
+        assert "CHATGPT_ACCESS_TOKEN" not in setup
+        assert "CHATGPT_REFRESH_TOKEN" not in setup
+        assert "grep -Em1 '^http://127\\.0\\.0\\.1:[0-9]+$'" in setup
         assert "~/.local/share/opencode/auth.json" not in setup
         action = Path(__file__).with_name("action.yml").read_text()
         assert "OPENCODE_AUTH_CONTENT" not in action
@@ -1475,6 +1478,8 @@ class TestModelAvailabilityAction:
     def test_model_discovery_reads_oauth_token_file_without_passing_it_to_opencode(self, tmp_path, monkeypatch):
         token_file = tmp_path / "access-token"
         token_file.write_text("test-token")
+        monkeypatch.delenv("OPENAI_PROXY_URL", raising=False)
+        monkeypatch.delenv("OPENAI_PROXY_CALLER_KEY", raising=False)
         monkeypatch.setenv("OPENAI_ACCESS_TOKEN_FILE", str(token_file))
         monkeypatch.delenv("OPENAI_ACCESS_TOKEN", raising=False)
 
@@ -1496,6 +1501,34 @@ class TestModelAvailabilityAction:
         assert model_availability.fetch_openai_oauth_model_ids() == ["gpt-6-luna"]
         assert not token_file.exists()
         assert "OPENAI_ACCESS_TOKEN_FILE" not in model_availability.opencode_env()
+
+    def test_model_discovery_prefers_oauth_proxy(self, monkeypatch):
+        captured = {}
+        monkeypatch.setenv("OPENAI_PROXY_URL", "http://127.0.0.1:3000/v1")
+        monkeypatch.setenv("OPENAI_PROXY_CALLER_KEY", "caller-key")
+        monkeypatch.setenv("OPENAI_ACCESS_TOKEN", "stale-token")
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b'{"models":[{"slug":"gpt-6-luna"}]}'
+
+        def fake_urlopen(request, timeout=30):
+            captured["url"] = request.full_url
+            captured["authorization"] = request.get_header("Authorization")
+            return Response()
+
+        monkeypatch.setattr(model_availability.urllib.request, "urlopen", fake_urlopen)
+        assert model_availability.fetch_openai_oauth_model_ids() == ["gpt-6-luna"]
+        assert captured == {
+            "url": "http://127.0.0.1:3000/v1/models",
+            "authorization": "Bearer caller-key",
+        }
 
 
     def test_uses_fresh_cache_when_cli_discovery_is_unavailable(self, monkeypatch):
