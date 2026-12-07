@@ -58,6 +58,7 @@ def start_proxy(upstream, oauth, access, refresh, caller="caller", extra_env=Non
         "OPENAI_PROXY_CALLER_KEY",
         "OPENAI_ACCESS_TOKEN_EXPIRES_AT",
         "OPENAI_OAUTH_CLIENT_ID",
+        "OPENAI_REFRESH_TOKEN_PERSIST",
         "OPENCODE_VERSION",
     ):
         env.pop(name, None)
