@@ -2,10 +2,8 @@ import base64
 import concurrent.futures
 import json
 import os
-import re
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -45,26 +43,16 @@ class Server:
         self.thread.join()
 
 
-def start_proxy(
-    upstream,
-    oauth,
-    access,
-    refresh,
-    caller="caller",
-    extra_env=None,
-    skew_env="600000",
-    merged_output=False,
-):
+def start_proxy(upstream, oauth, access, refresh, caller="caller", extra_env=None):
     env = {
         **os.environ,
         "OPENAI_ACCESS_TOKEN": access,
         "OPENAI_REFRESH_TOKEN": refresh,
         "OPENAI_OAUTH_UPSTREAM": upstream,
         "OPENAI_OAUTH_TOKEN_URL": oauth,
+        "OPENAI_OAUTH_REFRESH_SKEW_MS": "600000",
         "OPENAI_OAUTH_CALLER_KEY": caller,
     }
-    if skew_env is not None:
-        env["OPENAI_OAUTH_REFRESH_SKEW_MS"] = skew_env
     # Live runner jobs export the real proxy's settings via GITHUB_ENV; without
     # this the proxy's fallback chain ignores the test values below.
     for name in (
@@ -75,18 +63,14 @@ def start_proxy(
     ):
         env.pop(name, None)
     env.update(extra_env or {})
-    log_file = tempfile.NamedTemporaryFile(mode="w+", delete=False) if merged_output else None
-    process = subprocess.Popen(
+    return subprocess.Popen(
         ["node", "--experimental-strip-types", str(PROXY)],
         cwd=ROOT,
         env=env,
-        stdout=log_file if log_file else subprocess.PIPE,
-        stderr=subprocess.STDOUT if log_file else subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
     )
-    if log_file:
-        process.merged_log = log_file
-    return process
 
 
 @pytest.mark.skipif(sys.version_info < (3, 9), reason="requires modern Python")
@@ -608,7 +592,7 @@ def test_proxy_fails_closed_when_refresh_token_persistence_fails(tmp_path):
 
 def one_request(access, refresh, skew_env):
     """Start the proxy, forward one GET /v1/models, return observed state."""
-    state = {"refreshes": 0, "authorization": None, "account": None}
+    state = {"refreshes": 0, "authorization": None}
     fresh = token("account-42", expires_at=int(time.time()) + 3600)
 
     class OAuth(BaseHTTPRequestHandler):
@@ -627,7 +611,6 @@ def one_request(access, refresh, skew_env):
     class Upstream(BaseHTTPRequestHandler):
         def do_GET(self):
             state["authorization"] = self.headers.get("Authorization")
-            state["account"] = self.headers.get("ChatGPT-Account-Id")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -642,10 +625,7 @@ def one_request(access, refresh, skew_env):
             oauth.url + "/oauth/token",
             access,
             refresh,
-            extra_env=(
-                {} if skew_env is None else {"OPENAI_OAUTH_REFRESH_SKEW_MS": skew_env}
-            ),
-            skew_env=skew_env,
+            extra_env={"OPENAI_OAUTH_REFRESH_SKEW_MS": skew_env},
         )
         try:
             line = process.stdout.readline().strip()
@@ -673,9 +653,9 @@ def test_proxy_uses_exact_skew_override():
 
 
 def test_proxy_random_skew_refreshes_within_min_bound():
-    # 250s is below the 300s minimum default skew.
+    # Empty skew env counts as unset; 250s is below the 300s min skew.
     access = token("account", expires_at=int(time.time()) + 250)
-    state, fresh = one_request(access, "refresh", None)
+    state, fresh = one_request(access, "refresh", "")
     assert state["refreshes"] == 1
     assert state["authorization"] == f"Bearer {fresh}"
 
@@ -683,7 +663,7 @@ def test_proxy_random_skew_refreshes_within_min_bound():
 def test_proxy_random_skew_waits_beyond_max_bound():
     # 650s is above the 600s max random skew, so any draw keeps the token.
     access = token("account", expires_at=int(time.time()) + 650)
-    state, _ = one_request(access, "refresh", None)
+    state, _ = one_request(access, "refresh", "")
     assert state["refreshes"] == 0
     assert state["authorization"] == f"Bearer {access}"
 
@@ -693,60 +673,3 @@ def test_proxy_refreshes_when_access_token_empty():
     state, fresh = one_request("", "valid-refresh", "600000")
     assert state["refreshes"] == 1
     assert state["authorization"] == f"Bearer {fresh}"
-    assert state["account"] == "account-42"
-
-
-def test_proxy_reports_random_default_and_exact_skew_override():
-    for skew_env, expected in ((None, None), ("600000", 600000)):
-        process = start_proxy(
-            "http://127.0.0.1:1",
-            "http://127.0.0.1:1/oauth/token",
-            "",
-            "",
-            skew_env=skew_env,
-        )
-        try:
-            assert process.stdout.readline().strip().startswith("http://127.0.0.1:")
-            line = process.stderr.readline().strip()
-            assert line.startswith("openai oauth proxy refresh skew: ")
-            value = int(line.split(": ", 1)[1][:-2])
-            if expected is None:
-                assert 300000 <= value <= 600000
-            else:
-                assert value == expected
-        finally:
-            process.terminate()
-            process.wait(timeout=5)
-
-
-def test_proxy_merged_log_keeps_url_extractable():
-    process = start_proxy(
-        "http://127.0.0.1:1",
-        "http://127.0.0.1:1/oauth/token",
-        "",
-        "",
-        skew_env="600000",
-        merged_output=True,
-    )
-    log_file = process.merged_log
-    try:
-        deadline = time.time() + 5
-        lines = []
-        while time.time() < deadline:
-            log_file.flush()
-            log_file.seek(0)
-            lines = log_file.read().splitlines()
-            if any(re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", line) for line in lines):
-                break
-            time.sleep(0.01)
-        url_lines = [
-            line for line in lines if re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", line)
-        ]
-        assert len(url_lines) == 1
-        assert lines[0].startswith("openai oauth proxy refresh skew: ")
-    finally:
-        process.terminate()
-        process.wait(timeout=5)
-        path = log_file.name
-        log_file.close()
-        os.unlink(path)

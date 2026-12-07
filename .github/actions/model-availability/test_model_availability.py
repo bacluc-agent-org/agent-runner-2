@@ -1457,17 +1457,15 @@ class TestOpencodeWhitelist:
 
 
 class TestModelAvailabilityAction:
-    def test_oauth_is_seeded_and_routed_through_loopback_proxy(self):
+    def test_oauth_is_refreshed_outside_opencode_and_routed_through_loopback_proxy(self):
         root = Path(__file__).parents[3]
         setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
         assert "umask 077" in setup
-        assert "refresh-token.py" not in setup
-        assert "OPENAI_REFRESH_TOKEN_PERSIST=1" in setup
-        assert "ChatGPT OAuth credentials are not configured; skipping OpenAI proxy startup" in setup
+        assert "python3 scripts/refresh-token.py" in setup
         assert "node --experimental-strip-types scripts/openai-oauth-proxy.ts" in setup
         assert "OPENAI_PROXY_CALLER_KEY" in setup
-        assert "CHATGPT_ACCESS_TOKEN" not in setup
-        assert "CHATGPT_REFRESH_TOKEN" not in setup
+        assert "CHATGPT_ACCESS_TOKEN" in setup
+        assert "CHATGPT_REFRESH_TOKEN" in setup
         assert "~/.local/share/opencode/auth.json" not in setup
         action = Path(__file__).with_name("action.yml").read_text()
         assert "OPENCODE_AUTH_CONTENT" not in action

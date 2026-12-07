@@ -170,16 +170,14 @@ def test_setup_opencode_pins_cli_version_verified_with_chatgpt_oauth():
     assert "npm install --global @opencode/cli@2.2.5" in setup
 
 
-def test_setup_opencode_seeds_tokens_and_starts_loopback_proxy():
+def test_setup_opencode_refreshes_tokens_outside_opencode_and_starts_loopback_proxy():
     root = Path(__file__).parents[1]
     setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
-    assert "refresh-token.py" not in setup
-    assert "OPENAI_REFRESH_TOKEN_PERSIST=1" in setup
-    assert "ChatGPT OAuth credentials are not configured; skipping OpenAI proxy startup" in setup
+    assert "python3 scripts/refresh-token.py" in setup
     assert "node --experimental-strip-types scripts/openai-oauth-proxy.ts" in setup
     assert "OPENAI_PROXY_CALLER_KEY" in setup
-    assert "CHATGPT_ACCESS_TOKEN" not in setup
-    assert "CHATGPT_REFRESH_TOKEN" not in setup
+    assert "CHATGPT_ACCESS_TOKEN" in setup
+    assert "CHATGPT_REFRESH_TOKEN" in setup
     assert "Materialize OpenCode auth" not in setup
 
 

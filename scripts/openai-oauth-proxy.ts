@@ -12,10 +12,13 @@ const callerKey =
   process.env.OPENAI_PROXY_CALLER_KEY ??
   process.env.OPENAI_OAUTH_CALLER_KEY ??
   "";
-const refreshSkew = Number(
-  process.env.OPENAI_OAUTH_REFRESH_SKEW_MS ??
-    300000 + Math.floor(Math.random() * 300001),
-);
+const skewOverride = Number(process.env.OPENAI_OAUTH_REFRESH_SKEW_MS);
+// Random per-process skew (5-10 min) so parallel agents do not hit the
+// token endpoint at the same instant; a positive env value pins it.
+const refreshSkew =
+  Number.isFinite(skewOverride) && skewOverride > 0
+    ? skewOverride
+    : 300000 + Math.floor(Math.random() * 300001);
 const PERSIST_TIMEOUT_MS = 30000;
 const accessToken = { value: process.env.OPENAI_ACCESS_TOKEN ?? "" };
 const refreshToken = { value: process.env.OPENAI_REFRESH_TOKEN ?? "" };
@@ -248,8 +251,6 @@ const server = createServer(async (request, response) => {
     );
   }
 });
-
-console.error(`openai oauth proxy refresh skew: ${refreshSkew}ms`);
 
 server.listen(0, "127.0.0.1", () => {
   const address = server.address();
