@@ -140,9 +140,15 @@ The installer saves the real CLI's absolute path before changing PATH.
   REST revert endpoint `repos/OWNER/REPO/pulls/N/reverts` is checked the same
   way.
 - REST PR creation is checked too, including implicit POST via fields or
-  `--input`. Ambiguous options, noncanonical paths and routing overrides fail
-  closed. Ordinary REST reads, issue comments, PATCH, forks and dispatches remain
-  available; accepted calls preserve arguments, stdin, output and exit status.
+  `--input`. REST forks into owned organizations remain available; REST workflow
+  dispatches now require an owned repository. Ambiguous options, noncanonical
+  paths and routing overrides fail closed. Accepted calls preserve arguments,
+  stdin, output and exit status.
+- Issue, repo, workflow, discussion, label, release, secret, variable, ruleset
+  and project mutations require explicit owned repository, organization or
+  project-owner selectors; their documented read commands remain available.
+- `scripts/http_guard.py` provides an in-process stdlib check for outbound HTTP
+  mutations and records denied requests in `$RUNNER_TEMP/http_guard_denials.jsonl`.
 - Direct `gh api graphql`, configured alias execution, alias management and
   extension commands are denied. Use builtin CLI commands or canonical REST
   endpoints instead. Unknown builtin commands/options on guarded routes require
