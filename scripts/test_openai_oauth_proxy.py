@@ -50,6 +50,7 @@ def start_proxy(upstream, oauth, access, refresh, caller="caller", extra_env=Non
         "OPENAI_OAUTH_UPSTREAM": upstream,
         "OPENAI_OAUTH_TOKEN_URL": oauth,
         "OPENAI_OAUTH_REFRESH_SKEW_MS": "600000",
+        "OPENAI_PROXY_CALLER_KEY": caller,
         "OPENAI_OAUTH_CALLER_KEY": caller,
     }
     env.update(extra_env or {})

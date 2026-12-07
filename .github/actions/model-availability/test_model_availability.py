@@ -1636,9 +1636,10 @@ class TestDiscoveryTimeout:
 
 
 class TestMainDiscoveryTimeout:
+    FRESH = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     CACHE = {
-        "opencode/a-free": {"ok": True, "checked": "2026-12-06T00:00:00Z"},
-        "opencode/b-failed": {"ok": False, "checked": "2026-12-06T00:00:00Z"},
+        "opencode/a-free": {"ok": True, "checked": FRESH},
+        "opencode/b-failed": {"ok": False, "checked": FRESH},
         "opencode/c-stale": {"ok": True, "checked": "2020-01-01T00:00:00Z"},
         "malformed": "not-a-dict",
     }
