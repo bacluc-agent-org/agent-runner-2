@@ -167,7 +167,7 @@ def test_issue_selection_and_refinement_can_choose_verified_openai_oauth_models(
 def test_setup_opencode_pins_cli_version_verified_with_chatgpt_oauth():
     root = Path(__file__).parents[1]
     setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
-    assert "npm install --global @opencode/cli@2.2.5" in setup
+    assert "npm install --global @opencode/cli@2.3.2" in setup
 
 
 def test_setup_opencode_refreshes_tokens_outside_opencode_and_starts_loopback_proxy():
