@@ -10,16 +10,6 @@ on:
         required: false
         default: false
         type: boolean
-      openai_refresh_token:
-        description: Override OPENAI_REFRESH_TOKEN for setup-path testing.
-        required: false
-        default: ""
-        type: string
-      openai_access_token:
-        description: Override OPENAI_ACCESS_TOKEN for setup-path testing.
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
@@ -51,8 +41,6 @@ jobs:
           force-bootstrap: ${{ inputs.force_bootstrap == true }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          OPENAI_REFRESH_TOKEN: ${{ inputs.openai_refresh_token }}
-          OPENAI_ACCESS_TOKEN: ${{ inputs.openai_access_token }}
 
       - name: Verify wrapper in subsequent step and child shell outside checkout
         run: python3 scripts/test_gh_cli_wrapper.py --verify-installed

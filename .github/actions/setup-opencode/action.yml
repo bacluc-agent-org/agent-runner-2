@@ -1,8 +1,9 @@
 name: Set up OpenCode
 description: >-
   Installs the OpenCode CLI and prepares the shared OpenCode configuration
-  from the provision-machines repository, refreshes ChatGPT OAuth outside
-  OpenCode, and routes OpenAI requests through a per-job loopback proxy.
+  from the provision-machines repository, seeds ChatGPT OAuth tokens, refreshes
+  them on demand through a per-job loopback proxy, and routes OpenAI requests
+  through that proxy.
 inputs:
   force-bootstrap:
     description: Skip the shared dependency cache so the bootstrap path is exercised.
@@ -137,7 +138,7 @@ runs:
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/bootstrap_opencode_plugins.sh" "${{ steps.config.outputs.source-sha }}" "$GITHUB_ACTION_PATH/../../../scripts/wait_for_opencode.sh"
 
-    - name: Refresh OpenAI OAuth and start loopback proxy
+    - name: Seed OpenAI OAuth and start on-demand loopback proxy
       shell: bash
       run: |
         set -Eeuo pipefail
@@ -149,32 +150,41 @@ runs:
           printf 'ChatGPT OAuth credentials are not configured; skipping OpenAI proxy startup\n'
           exit 0
         fi
-        refresh_ok=0
-        if OPENAI_REFRESH_TOKEN="${OPENAI_REFRESH_TOKEN:-}" python3 scripts/refresh-token.py > "$RUNNER_TEMP/chatgpt-oauth.json" \
-          && jq -e '.access_token != "" and .refresh_token != "" and (.expires_at | type == "number")' "$RUNNER_TEMP/chatgpt-oauth.json" >/dev/null; then
-          refresh_ok=1
+        access="${OPENAI_ACCESS_TOKEN:-}"
+        refresh="${OPENAI_REFRESH_TOKEN:-}"
+        if [[ -z "$access" && -n "${OPENCODE_AUTH_CONTENT:-}" ]]; then
+          access="$(printf '%s' "$OPENCODE_AUTH_CONTENT" | jq -r '.openai.access // empty' 2>/dev/null || true)"
         fi
-        if (( refresh_ok == 0 )); then
-          if [[ -z "${OPENAI_ACCESS_TOKEN:-}" ]]; then
-            printf 'OpenAI OAuth refresh failed and no stored access token is available; skipping OpenAI proxy startup\n'
-            rm -f "$RUNNER_TEMP/chatgpt-oauth.json"
-            exit 0
-          fi
-          printf '::warning::OpenAI OAuth refresh failed; the loopback proxy will serve the stored access token and refresh on demand\n'
-        else
-          OPENAI_ACCESS_TOKEN="$(jq -r '.access_token' "$RUNNER_TEMP/chatgpt-oauth.json")"
-          OPENAI_REFRESH_TOKEN="$(jq -r '.refresh_token' "$RUNNER_TEMP/chatgpt-oauth.json")"
-          export OPENAI_ACCESS_TOKEN_EXPIRES_AT="$(jq -r '.expires_at' "$RUNNER_TEMP/chatgpt-oauth.json")"
+        if [[ -z "$refresh" && -n "${OPENCODE_AUTH_CONTENT:-}" ]]; then
+          refresh="$(printf '%s' "$OPENCODE_AUTH_CONTENT" | jq -r '.openai.refresh // empty' 2>/dev/null || true)"
         fi
-        rm -f "$RUNNER_TEMP/chatgpt-oauth.json"
+        if [[ -z "$access" && -f "$HOME/.local/share/opencode/auth.json" ]]; then
+          access="$(jq -r '.openai.access // empty' "$HOME/.local/share/opencode/auth.json" 2>/dev/null || true)"
+        fi
+        if [[ -z "$refresh" && -f "$HOME/.local/share/opencode/auth.json" ]]; then
+          refresh="$(jq -r '.openai.refresh // empty' "$HOME/.local/share/opencode/auth.json" 2>/dev/null || true)"
+        fi
+        if [[ -z "$refresh" ]]; then
+          printf 'ChatGPT OAuth credentials are not configured; skipping OpenAI proxy startup\n'
+          exit 0
+        fi
+        printf 'Seeding OpenAI OAuth from stored tokens; access_token_present=%s; refreshing on demand\n' \
+          "$([[ -n "$access" ]] && printf yes || printf no)"
+        if [[ -n "$access" ]]; then
+          printf '::add-mask::%s\n' "$access"
+        fi
+        if [[ -n "$refresh" ]]; then
+          printf '::add-mask::%s\n' "$refresh"
+        fi
+        export OPENAI_ACCESS_TOKEN="$access" OPENAI_REFRESH_TOKEN="$refresh"
         OPENAI_PROXY_CALLER_KEY="$(openssl rand -hex 32)"
-        printf '::add-mask::%s\n' "$OPENAI_ACCESS_TOKEN"
-        printf '::add-mask::%s\n' "${OPENAI_REFRESH_TOKEN:-}"
         printf '::add-mask::%s\n' "$OPENAI_PROXY_CALLER_KEY"
-        export OPENAI_ACCESS_TOKEN OPENAI_REFRESH_TOKEN OPENAI_PROXY_CALLER_KEY
+        export OPENAI_PROXY_CALLER_KEY
         export OPENAI_REFRESH_TOKEN_PERSIST=1
-        printf '%s' "$OPENAI_ACCESS_TOKEN" > "$RUNNER_TEMP/chatgpt-access-token"
-        chmod 600 "$RUNNER_TEMP/chatgpt-access-token"
+        if [[ -n "$access" ]]; then
+          printf '%s' "$access" > "$RUNNER_TEMP/chatgpt-access-token"
+          chmod 600 "$RUNNER_TEMP/chatgpt-access-token"
+        fi
         proxy_log="$RUNNER_TEMP/openai-oauth-proxy.log"
         nohup node --experimental-strip-types scripts/openai-oauth-proxy.ts >"$proxy_log" 2>&1 &
         proxy_pid=$!
@@ -187,23 +197,16 @@ runs:
           fi
           sleep 1
         done
-        OPENAI_PROXY_URL="$(head -n 1 "$proxy_log")/v1"
-        if (( refresh_ok )); then
-          github_token="${BACLUC_AGENT_GITHUB_TOKEN:-$GITHUB_TOKEN}"
-          printf '%s' "$OPENAI_ACCESS_TOKEN" | GH_TOKEN="$github_token" gh secret set CHATGPT_ACCESS_TOKEN --repo "$GITHUB_REPOSITORY"
-          printf '%s' "$OPENAI_REFRESH_TOKEN" | GH_TOKEN="$github_token" gh secret set CHATGPT_REFRESH_TOKEN --repo "$GITHUB_REPOSITORY"
-        fi
+        OPENAI_PROXY_URL="$(grep -Em1 '^http://127\.0\.0\.1:[0-9]+$' "$proxy_log")/v1"
         {
           printf 'OPENAI_ACCESS_TOKEN=\n'
           printf 'OPENAI_REFRESH_TOKEN=\n'
           printf 'OPENCODE_AUTH_CONTENT=\n'
-          printf 'OPENAI_ACCESS_TOKEN_FILE=%s\n' "$RUNNER_TEMP/chatgpt-access-token"
+          if [[ -n "$access" ]]; then
+            printf 'OPENAI_ACCESS_TOKEN_FILE=%s\n' "$RUNNER_TEMP/chatgpt-access-token"
+          fi
           printf 'OPENAI_PROXY_CALLER_KEY=%s\n' "$OPENAI_PROXY_CALLER_KEY"
           printf 'OPENAI_PROXY_URL=%s\n' "$OPENAI_PROXY_URL"
           printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$(jq -cn --arg url "$OPENAI_PROXY_URL" --arg key "$OPENAI_PROXY_CALLER_KEY" '{provider:{openai:{options:{baseURL:$url,apiKey:$key}}}}')"
         } >> "$GITHUB_ENV"
-        if (( refresh_ok )); then
-          printf 'OpenAI OAuth is refreshed and routed through the loopback proxy\n'
-        else
-          printf 'OpenAI OAuth proxy routes the stored access token and refreshes on demand\n'
-        fi
+        printf 'OpenAI OAuth proxy routes stored tokens and refreshes on demand\n'

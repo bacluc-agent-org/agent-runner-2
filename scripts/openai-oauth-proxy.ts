@@ -30,18 +30,12 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function persistRefreshTokenOnce(value: string): Promise<void> {
+function persistSecretOnce(name: string, value: string): Promise<void> {
   const ghToken =
     process.env.BACLUC_AGENT_GITHUB_TOKEN || process.env.GITHUB_TOKEN;
   const child = spawn(
     "gh",
-    [
-      "secret",
-      "set",
-      "CHATGPT_REFRESH_TOKEN",
-      "--repo",
-      process.env.GITHUB_REPOSITORY!,
-    ],
+    ["secret", "set", name, "--repo", process.env.GITHUB_REPOSITORY!],
     {
       stdio: ["pipe", "ignore", "ignore"],
       env: { ...process.env, ...(ghToken ? { GH_TOKEN: ghToken } : {}) },
@@ -83,7 +77,7 @@ function persistRefreshTokenOnce(value: string): Promise<void> {
   });
 }
 
-async function persistRefreshToken(value: string): Promise<void> {
+async function persistSecret(name: string, value: string): Promise<void> {
   if (
     process.env.OPENAI_REFRESH_TOKEN_PERSIST !== "1" ||
     !process.env.GITHUB_REPOSITORY
@@ -93,19 +87,19 @@ async function persistRefreshToken(value: string): Promise<void> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      await persistRefreshTokenOnce(value);
+      await persistSecretOnce(name, value);
       return;
     } catch (error) {
       lastError = error;
       if (attempt < delays.length) await sleep(delays[attempt]);
       else
         console.error(
-          `refresh token persistence failed: ${error instanceof Error ? error.message : String(error)}`,
+          `${name} persistence failed: ${error instanceof Error ? error.message : String(error)}`,
         );
     }
   }
   throw new Error(
-    `refresh token persistence failed: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+    `${name} persistence failed: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
   );
 }
 
@@ -161,12 +155,19 @@ async function refresh(): Promise<void> {
     throw new Error("OAuth refresh returned no access token");
   if (result.refresh_token) {
     const persist = (persistFlight ?? Promise.resolve()).then(() =>
-      persistRefreshToken(result.refresh_token!),
+      persistSecret("CHATGPT_REFRESH_TOKEN", result.refresh_token!),
     );
     persistFlight = persist.catch(() => {});
     await persist;
     refreshToken.value = result.refresh_token;
   }
+  const persistAccess = persistSecret(
+    "CHATGPT_ACCESS_TOKEN",
+    result.access_token,
+  ).catch((error) =>
+    console.error(error instanceof Error ? error.message : String(error)),
+  );
+  await persistAccess;
   accessToken.value = result.access_token;
   const expiresIn = Number(result.expires_in);
   expiresAt =
@@ -251,6 +252,8 @@ const server = createServer(async (request, response) => {
     );
   }
 });
+
+console.error(`openai oauth proxy refresh skew: ${refreshSkew}ms`);
 
 server.listen(0, "127.0.0.1", () => {
   const address = server.address();
