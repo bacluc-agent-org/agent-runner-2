@@ -114,7 +114,7 @@ class CliWrapperTest(unittest.TestCase):
                 self.call(["api", endpoint.replace("ecamp/ecamp3", "BaClUc-AgEnT/r"), *flags])
             self.call(["api", endpoint])
             self.call(["api", endpoint, "-XGET", "-f", "q=hello"])
-        for endpoint in ("graphql", "/graphql", "https://api.github.com/graphql", "repos/{owner}/{repo}/pulls",
+        for endpoint in ("/graphql", "https://api.github.com/graphql", "repos/{owner}/{repo}/pulls",
                          "repos/ecamp/ecamp3/pulls/", "repos/BacLuc/r/../r/pulls", "repos/BacLuc/r/%70ulls",
                          "repos/BacLuc/r//pulls", "repos/BacLuc/r/pulls?x=1", "https://evil.com/repos/BacLuc/r/pulls",
                          "https://api.github.com//repos/BacLuc/r/pulls", "repositories/123/pulls",
@@ -127,6 +127,14 @@ class CliWrapperTest(unittest.TestCase):
         self.call(["api", "repos/BacLuc/r/pulls/", "-X", "POST", "-f", "title=test"])
         self.call(["api", "repos/BacLuc/r/contents/", "--jq", ".[].name"])
         self.call(["api", "graphql", "-XGET"], False)
+        self.call(["api", "graphql", "-f", "query=query { organization(login: \"bacluc-agent-org\") { projectV2(number: 2) { items(first: 100, after: null) { nodes { id } pageInfo { hasNextPage endCursor } } } } }"])
+        self.call(["api", "graphql", "-f", "query=mutation { updateProjectV2ItemPosition(input: {projectId: PVT_kw, itemId: PVTI_kw, afterId: null}) { projectV2Item { id } } }"])
+        for query in (
+            "query { repository(owner: \"bacluc-agent-org\", name: \"agent-runner-2\") { id } }",
+            "query { organization(login: \"bacluc-agent-org\") { projectV2(number: 2) { items(first: 100) { nodes { id } pageInfo { hasNextPage endCursor } } } } }",
+            "mutation { updateProjectV2ItemFieldValue(input: {projectId: PVT, itemId: PVTI, fieldId: PVTF, value: {singleSelectOptionId: PVT_OPTION}}) { projectV2Item { id } } }",
+        ):
+            self.call(["api", "graphql", "-f", f"query={query}"], False)
         self.call(["api", "repos/BacLuc/r/pulls", "-f", "body=--hostname=evil.com", "--hostname=github.com"])
 
     def test_revert(self):

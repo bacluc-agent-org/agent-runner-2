@@ -133,7 +133,8 @@ def validate_api(args):
     path, query, _ = endpoint.partition("?")
     path = path.rstrip("/")
     if path.lower() == "graphql":
-        deny("direct GraphQL is disabled; use guarded gh pr create -R or REST instead")
+        validate_graphql(parsed)
+        return
     if not re.fullmatch(r"[A-Za-z0-9_{}.-]+(?:/[A-Za-z0-9_{}.-]+)*", path) or any(
         part in {".", ".."} for part in path.split("/")
     ):
@@ -162,6 +163,47 @@ def validate_api(args):
             owned_repo("/".join(parts[1:3]))
         else:
             deny("REST mutations require an owned repos/OWNER/REPO endpoint")
+
+
+def validate_graphql(parsed):
+    fields = parsed.get("body", [])
+    queries = [value.partition("=")[2] for value in fields if value.startswith("query=")]
+    if len(queries) != 1 or len(fields) != len(queries):
+        deny("GraphQL requires one project-v2 query field")
+    query = queries[0]
+    token_query = re.sub(r'"(?:\\.|[^"\\])*"', "STRING", query)
+    token_query = re.sub(
+        r"(?P<key>projectId|itemId|afterId)(?P<separator>\s*:\s*)[A-Za-z_][A-Za-z0-9_-]*",
+        r"\g<key>\g<separator>VALUE",
+        token_query,
+    )
+    tokens = re.findall(r"[A-Za-z_][A-Za-z0-9_]*|\$|\.\.\.|[{}():,!]", token_query)
+    allowed = {
+        "ProjectV2", "ProjectV2Item", "ProjectV2ItemFieldSingleSelectValue", "ProjectV2SingleSelectField",
+        "ProjectV2FieldConfiguration", "organization", "projectV2", "node", "query", "mutation",
+        "updateProjectV2ItemPosition", "id", "number", "login", "items", "nodes", "pageInfo",
+        "hasNextPage", "endCursor", "first", "after", "fieldValues", "field", "name", "optionId",
+        "input", "projectId", "itemId", "afterId", "STRING", "VALUE", "...",
+        "projectV2Item", "null", "on", "{", "}", "(", ")", ":", ",", "!",
+    }
+    if not tokens or any(token not in allowed for token in tokens):
+        deny("only canonical project-v2 GraphQL operations are supported")
+    if "$" in tokens:
+        deny("GraphQL variables are not supported")
+    if "mutation" in tokens:
+        expected = re.fullmatch(
+            r'\s*mutation\s*\{\s*updateProjectV2ItemPosition\s*\(\s*input\s*:\s*\{\s*'
+            r'projectId\s*:\s*[^\s,}]+\s*,\s*itemId\s*:\s*[^\s,}]+\s*,\s*'
+            r'afterId\s*:\s*(?:null|[^\s,}]+)\s*\}\s*\)\s*\{\s*'
+            r'projectV2Item\s*\{\s*id\s*\}\s*\}\s*\}\s*', query
+        )
+        if not expected:
+            deny("only updateProjectV2ItemPosition is supported")
+        return
+    if not query.lstrip().startswith("query") or not {
+        "organization", "projectV2", "items", "nodes", "pageInfo", "after"
+    }.issubset(tokens):
+        deny("only project-v2 item order and priority queries are supported")
 
 
 def main():

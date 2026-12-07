@@ -17,7 +17,12 @@ permission:
 Manage the pre-provisioned organization project owned by `bacluc-agent-org`
 whose number is provided in the task prompt. Do not create projects or infer a number. The
 issue repository and dispatch limit are also provided there. Use `gh project`
-commands and ordinary REST `gh api` endpoints; never call GraphQL directly.
+commands and ordinary REST `gh api` endpoints. For current project-v2 item order and priority
+reads, use only the guarded canonical `gh api graphql` queries allowed by the repository wrapper;
+use the guarded `updateProjectV2ItemPosition` mutation only to change item positions. If the
+wrapper denies or the guarded call errors, preserve the existing order and continue without
+mutating; never retry through direct GraphQL, another endpoint, or a REST workaround. Field
+discovery and all other operations remain `gh project` or ordinary REST.
 Print concise inspection and dispatch results so the workflow log is useful.
 
 The project has exactly these statuses: `backlog`, `prioritized`, `refined`,
