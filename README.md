@@ -139,13 +139,16 @@ The installer saves the real CLI's absolute path before changing PATH.
   `bacluc-agent` or `bacluc-agent-org`; implicit destinations fail closed. The
   REST revert endpoint `repos/OWNER/REPO/pulls/N/reverts` is checked the same
   way.
-- `gh issue` and `gh pr` mutations — comment, edit, close, reopen, review,
-  lock/unlock, pin/unpin, ready, update-branch, transfer, develop, delete and
-  create/new — require an explicit `-R`/`--repo` or a github.com issue/PR URL
-  targeting `BacLuc`, `bacluc-agent` or `bacluc-agent-org`; implicit
-  destinations, multiple repositories and lookalike owners fail closed.
-  Read-only subcommands such as `view`, `list`, `status`, `checks` and `diff`
-  stay available; merge and revert keep the rules above.
+- `gh issue` mutations — comment, edit, close, reopen, lock/unlock, pin/unpin,
+  transfer, develop, delete and create/new — require an explicit `-R`/`--repo`
+  or a canonical `github.com` issue URL targeting `BacLuc`, `bacluc-agent` or
+  `bacluc-agent-org`; implicit destinations, multiple repositories and
+  lookalike owners fail closed. `create`/`new` require exactly one `-R`/`--repo`.
+- `gh pr` mutations — comment, edit, close, reopen, review, lock/unlock, ready
+  and update-branch — require an explicit `-R`/`--repo` or a canonical
+  `github.com` pull request URL targeting the same owners. `gh pr create`/`new`
+  and `merge`/`revert` keep the rules above. Read-only subcommands such as
+  `view`, `list`, `status`, `checks` and `diff` stay available.
 - REST mutations are checked too, including implicit POST via fields or
   `--input`; this covers issue, pull request and discussion comments. Ambiguous
   options, noncanonical paths and routing overrides fail closed. Ordinary REST
@@ -155,6 +158,10 @@ The installer saves the real CLI's absolute path before changing PATH.
   extension commands are denied. Use builtin CLI commands or canonical REST
   endpoints instead. Unknown builtin commands/options on guarded routes require
   review before adding support; this is not a complete CLI parser.
+
+Only canonical issue/PR URLs are accepted (no fragment, query or extra path
+segments), and the runner's own progress/refinement calls are guarded too, so
+`ISSUE_REPOSITORY` must point at an owned repository.
 
 This is an accidental-misrouting guardrail, **not a sandbox or universal PR
 prevention**. An absolute executable path, direct HTTP, changing PATH or changing

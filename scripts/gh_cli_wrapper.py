@@ -16,7 +16,8 @@ def owned_repo(repo):
         deny("use an explicit github.com OWNER/REPO")
     owner, name = repo.split("/")
     if owner.lower() not in {"bacluc", "bacluc-agent", "bacluc-agent-org"} or name in {".", ".."}:
-        deny("create the PR in the bacluc-agent fork, not the upstream repository")
+        deny("use an owned repository (BacLuc, bacluc-agent or bacluc-agent-org); "
+             "for outsider repositories open the PR in the bacluc-agent fork")
 
 
 def options(args, values, switches):
