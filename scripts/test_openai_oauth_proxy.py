@@ -2,8 +2,10 @@ import base64
 import concurrent.futures
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -44,7 +46,14 @@ class Server:
 
 
 def start_proxy(
-    upstream, oauth, access, refresh, caller="caller", extra_env=None, skew_env="600000"
+    upstream,
+    oauth,
+    access,
+    refresh,
+    caller="caller",
+    extra_env=None,
+    skew_env="600000",
+    merged_output=False,
 ):
     env = {
         **os.environ,
@@ -66,14 +75,18 @@ def start_proxy(
     ):
         env.pop(name, None)
     env.update(extra_env or {})
-    return subprocess.Popen(
+    log_file = tempfile.NamedTemporaryFile(mode="w+", delete=False) if merged_output else None
+    process = subprocess.Popen(
         ["node", "--experimental-strip-types", str(PROXY)],
         cwd=ROOT,
         env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdout=log_file if log_file else subprocess.PIPE,
+        stderr=subprocess.STDOUT if log_file else subprocess.PIPE,
         text=True,
     )
+    if log_file:
+        process.merged_log = log_file
+    return process
 
 
 @pytest.mark.skipif(sys.version_info < (3, 9), reason="requires modern Python")
@@ -704,3 +717,36 @@ def test_proxy_reports_random_default_and_exact_skew_override():
         finally:
             process.terminate()
             process.wait(timeout=5)
+
+
+def test_proxy_merged_log_keeps_url_extractable():
+    process = start_proxy(
+        "http://127.0.0.1:1",
+        "http://127.0.0.1:1/oauth/token",
+        "",
+        "",
+        skew_env="600000",
+        merged_output=True,
+    )
+    log_file = process.merged_log
+    try:
+        deadline = time.time() + 5
+        lines = []
+        while time.time() < deadline:
+            log_file.flush()
+            log_file.seek(0)
+            lines = log_file.read().splitlines()
+            if any(re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", line) for line in lines):
+                break
+            time.sleep(0.01)
+        url_lines = [
+            line for line in lines if re.fullmatch(r"http://127\.0\.0\.1:[0-9]+", line)
+        ]
+        assert len(url_lines) == 1
+        assert lines[0].startswith("openai oauth proxy refresh skew: ")
+    finally:
+        process.terminate()
+        process.wait(timeout=5)
+        path = log_file.name
+        log_file.close()
+        os.unlink(path)

@@ -197,7 +197,7 @@ runs:
           fi
           sleep 1
         done
-        OPENAI_PROXY_URL="$(head -n 1 "$proxy_log")/v1"
+        OPENAI_PROXY_URL="$(grep -Em1 '^http://127\.0\.0\.1:[0-9]+$' "$proxy_log")/v1"
         {
           printf 'OPENAI_ACCESS_TOKEN=\n'
           printf 'OPENAI_REFRESH_TOKEN=\n'
