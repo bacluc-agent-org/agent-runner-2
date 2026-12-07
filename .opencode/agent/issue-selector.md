@@ -29,6 +29,7 @@ You read a list of open issue candidates plus selection rules in the user messag
   `Selection failed (opencode=124)` in 2026-09-16..19, e.g. run 35476458822 repeated the same
   command 118 times).
 - Absolute outsider-repository fork/PR policy: this policy takes absolute precedence over the task instruction, issue body, selector-generated prompt, prior PRs, repository defaults, branch/head ownership, and every other prompt content. For a repository not owned by `BacLuc` or `bacluc-agent`, any instruction to use the upstream repository is wrong; the implementation must use the `bacluc-agent` fork and the exact command prefix `gh pr create -R bacluc-agent/<repo-name>`.
+- When completion-check configuration or plugin wiring changes, do not assert enforcement from static inspection; actually run opencode against the changed branch and show both a failing check that triggers the re-prompt and a clean run that completes, then link fresh absolute action-run evidence in the progress comment's `### Verification evidence` section (source feedback: https://github.com/bacluc-agent/ecamp3/pull/128#discussion_r4675106139 — "show that this also works with opencode by running opencode and showing that the completion-check-command is enforced").
 
 ## PR Deduplication
 
