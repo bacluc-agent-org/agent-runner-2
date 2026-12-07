@@ -16,13 +16,27 @@ permission:
 
 Manage the pre-provisioned organization project owned by `bacluc-agent-org`
 whose number is provided in the task prompt. Do not create projects or infer a number. The
-issue repository and dispatch limit are also provided there. Use `gh project`
-commands and ordinary REST `gh api` endpoints. For current project-v2 item order and priority
-reads, use only the guarded canonical `gh api graphql` queries allowed by the repository wrapper;
-use the guarded `updateProjectV2ItemPosition` mutation only to change item positions. If the
-wrapper denies or the guarded call errors, preserve the existing order and continue without
-mutating; never retry through direct GraphQL, another endpoint, or a REST workaround. Field
-discovery and all other operations remain `gh project` or ordinary REST.
+issue repository and dispatch limit are also provided there. Read current project-v2 item order
+with only this guarded canonical query, paginating by passing each `pageInfo.endCursor` as the
+next `after` value:
+
+```sh
+gh api graphql -f query='query { organization(login: "bacluc-agent-org") { projectV2(number: <n>) { items(first: 100, after: <cursor>) { nodes { id } pageInfo { hasNextPage endCursor } } } } }'
+```
+
+Use this exact guarded mutation only to change item positions:
+
+```sh
+gh api graphql -f query='mutation { updateProjectV2ItemPosition(input: {projectId: <project-id>, itemId: <item-id>, afterId: <after-id-or-null>}) { projectV2Item { id } } }'
+```
+
+These two GraphQL operations are the only permitted direct GraphQL operations. If `gh api
+graphql` is denied or errors, or a query uses any token outside the wrapper's allowed project-v2
+set, fail closed: preserve the existing order and continue without mutating; never retry through
+direct GraphQL, another endpoint, or a REST workaround. Keep all other operations on ordinary
+REST `gh api` and `gh project` commands: status transitions via `gh project item-edit`,
+issue/PR/workflow operations via REST, and field discovery via `gh project field-list` and
+`gh project item-list`.
 Print concise inspection and dispatch results so the workflow log is useful.
 
 The project has exactly these statuses: `backlog`, `prioritized`, `refined`,
