@@ -1,5 +1,6 @@
 """In-process stdlib HTTP guard, chosen over nono and network-policy tools because
 nono needs kernel/seccomp support unavailable per run here; this guard runs at the HTTP call site.
+Callers must invoke check_request() or the CLI; clients that never do are a known residual gap.
 """
 
 from datetime import datetime, timezone

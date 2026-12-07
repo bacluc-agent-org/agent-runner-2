@@ -148,7 +148,8 @@ The installer saves the real CLI's absolute path before changing PATH.
   and project mutations require explicit owned repository, organization or
   project-owner selectors; their documented read commands remain available.
 - `scripts/http_guard.py` provides an in-process stdlib check for outbound HTTP
-  mutations and records denied requests in `$RUNNER_TEMP/http_guard_denials.jsonl`.
+  mutations and records denied requests in `$RUNNER_TEMP/http_guard_denials.jsonl`;
+  callers must invoke it, so clients that never do remain outside this guard.
 - Direct `gh api graphql`, configured alias execution, alias management and
   extension commands are denied. Use builtin CLI commands or canonical REST
   endpoints instead. Unknown builtin commands/options on guarded routes require

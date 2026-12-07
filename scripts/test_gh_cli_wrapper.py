@@ -128,6 +128,20 @@ class CliWrapperTest(unittest.TestCase):
         self.call(["api", "repos/BacLuc/r/contents/", "--jq", ".[].name"])
         self.call(["api", "graphql", "-XGET"], False)
         self.call(["api", "repos/BacLuc/r/pulls", "-f", "body=--hostname=evil.com", "--hostname=github.com"])
+        for argv in (
+            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "-forganization=outsider-org"],
+            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "-Forganization=evil-org"],
+            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "--input", "-"],
+            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "--input=-"],
+            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "--organization=bacluc-agent-org"],
+        ):
+            self.call(argv, False)
+        for argv in (
+            ["api", "repos/ecamp/ecamp3/forks", "-XPOST"],
+            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "-forganization=BacLuc"],
+            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "--field=organization=bacluc-agent-org"],
+        ):
+            self.call(argv)
 
     def test_revert(self):
         for argv in (

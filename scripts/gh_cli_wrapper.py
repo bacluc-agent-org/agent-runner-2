@@ -376,7 +376,7 @@ def validate_api(args):
     values = {key: key for key in ("--cache", "-q", "--jq", "-p", "--preview", "-t", "--template")}
     for name, flags in {
         "method": ("-X", "--method"), "host": ("--hostname",),
-        "body": ("-f", "--raw-field", "-F", "--field", "--input"),
+        "body": ("-f", "--raw-field", "-F", "--field"), "input": ("--input",),
         "header": ("-H", "--header"),
     }.items():
         values.update(dict.fromkeys(flags, name))
@@ -393,7 +393,7 @@ def validate_api(args):
             "accept", "authorization", "content-type", "x-github-api-version", "user-agent",
         }:
             deny("unsupported API header; routing overrides are not allowed")
-    method = parsed.get("method", ["POST" if parsed.get("body") else "GET"])[0]
+    method = parsed.get("method", ["POST" if parsed.get("body") or parsed.get("input") else "GET"])[0]
     if method not in {"GET", "HEAD", "OPTIONS", "POST", "PATCH", "PUT", "DELETE"}:
         deny("unsupported HTTP method")
     endpoint = positional[0]
@@ -423,6 +423,12 @@ def validate_api(args):
             owned_repo("/".join(parts[1:3]))
         elif parts[0].lower() == "repos":
             if len(parts) == 4 and parts[3].lower() == "forks":
+                if parsed.get("input"):
+                    deny("REST fork destinations cannot be checked when --input is used")
+                for field in parsed.get("body", []):
+                    key, separator, value = field.partition("=")
+                    if separator and key.lower() == "organization":
+                        owned_owner(value)
                 return
             if len(parts) < 3:
                 deny("REST mutations require an owned repos/OWNER/REPO endpoint")
