@@ -45,14 +45,37 @@ def test_fatal_guard_precedence(tmp_path):
         assert result.returncode == 0
         output = (runner / "output").read_text()
         assert f"failure_mode={expected}" in output
+        opposite = "error" if expected == "timeout" else "timeout"
+        assert f"failure_mode={opposite}" not in output
         assert f"fatal-reason={reason}" in output
         assert ("::error::coordinator zero-progress" in result.stdout) == (reason == "zero_progress")
         assert ("::error::fatal provider error" in result.stdout) == (reason == "auth")
+
+
+def test_zero_progress_status_label():
+    workflow = WORKFLOW.read_text()
+    start = workflow.index("          # Determine status")
+    end = workflow.index("\n\n          # Check for an existing PR", start)
+    fragment = "\n".join(line[10:] if line.startswith("          ") else line for line in workflow[start:end].splitlines())
+    stalled = run_shell(fragment + '\nprintf "%s" "$STATUS"', os.environ | {"FATAL_REASON": "zero_progress"})
+    assert stalled.returncode == 0
+    assert "⏱️ coordinator stalled (zero progress)" in stalled.stdout
+    other = run_shell(fragment + '\nprintf "%s" "$STATUS"', os.environ | {"FATAL_REASON": "auth", "RECONCILED_STATUS": "completed"})
+    assert other.returncode == 0
+    assert "coordinator stalled" not in other.stdout
+    assert "❌ fatal error: auth" in other.stdout
+
+
+def test_zero_progress_skips_model_cache_update():
+    workflow = WORKFLOW.read_text()
+    start = workflow.index("      - name: Update cache on coordinator failure")
+    end = workflow.index("\n      - name:", start)
+    assert "steps.fatal-guard.outputs.fatal-reason != 'zero_progress'" in workflow[start:end]
 
 
 def test_timeout_input_is_only_coordinator_scoped():
     workflow = WORKFLOW.read_text()
     assert workflow.count("no_output_timeout_minutes:") == 2
     coordinator = workflow[workflow.index("      - name: Run coordinator"):workflow.index("      - name: Fatal guard")]
-    assert "NO_OUTPUT_TIMEOUT_MINUTES" in coordinator
+    assert "NO_OUTPUT_TIMEOUT_MINUTES: ${{ inputs.no_output_timeout_minutes || 15 }}" in coordinator
     assert workflow.count("NO_OUTPUT_TIMEOUT_MINUTES") == 1

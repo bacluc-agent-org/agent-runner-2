@@ -65,7 +65,7 @@ on:
         type: number
         default: 120
       no_output_timeout_minutes:
-        description: Coordinator idle output timeout in minutes
+        description: Coordinator idle output timeout in minutes (0 or unset falls back to 15)
         required: false
         type: number
         default: 15
@@ -100,7 +100,7 @@ on:
         type: number
         default: 120
       no_output_timeout_minutes:
-        description: Coordinator idle output timeout in minutes
+        description: Coordinator idle output timeout in minutes (0 or unset falls back to 15)
         required: false
         type: number
         default: 15

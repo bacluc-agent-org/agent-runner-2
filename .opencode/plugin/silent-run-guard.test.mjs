@@ -65,8 +65,10 @@ const mockNow = (start) => {
 };
 
 const mockInterval = () => {
-  const original = globalThis.setInterval;
+  const originalSet = globalThis.setInterval;
+  const originalClear = globalThis.clearInterval;
   const delays = [];
+  const clears = [];
   let callback = null;
   let unrefs = 0;
   globalThis.setInterval = (fn, delay) => {
@@ -78,7 +80,11 @@ const mockInterval = () => {
       },
     };
   };
+  globalThis.clearInterval = (handle) => {
+    clears.push(handle);
+  };
   return {
+    clears,
     delays,
     get callback() {
       return callback;
@@ -87,7 +93,8 @@ const mockInterval = () => {
       return unrefs;
     },
     restore() {
-      globalThis.setInterval = original;
+      globalThis.setInterval = originalSet;
+      globalThis.clearInterval = originalClear;
     },
   };
 };
@@ -275,47 +282,56 @@ for (const [shape, makeContext] of [
   });
 }
 
-test("v2 pull resets the silence clock after an event", async () => {
-  const { dir, cleanup } = withTempDir("v2-reset");
-  const env = setEnv({
-    MODEL: "opencode/big-pickle",
-    RUNNER_TEMP: dir,
-    NO_OUTPUT_TIMEOUT_MINUTES: "1",
-  });
-  const clock = mockNow(0),
-    interval = mockInterval(),
-    exit = mockExit();
-  try {
-    const plugin = await loadPlugin("v2-reset");
-    let release;
-    const eventGate = new Promise((resolve) => {
-      release = resolve;
+for (const [shape, makeContext] of [
+  [
+    "v1",
+    (stream) => ({
+      client: { event: { subscribe: async () => ({ stream }) } },
+    }),
+  ],
+  ["v2", (stream) => ({ event: { subscribe: async () => stream } })],
+]) {
+  test(`${shape} pull resets the silence clock after an event`, async () => {
+    const { dir, cleanup } = withTempDir(`pull-reset-${shape}`);
+    const env = setEnv({
+      MODEL: "opencode/big-pickle",
+      RUNNER_TEMP: dir,
+      NO_OUTPUT_TIMEOUT_MINUTES: "1",
     });
-    const unsubscribe = await plugin.setup({
-      event: {
-        subscribe: async () =>
+    const clock = mockNow(0),
+      interval = mockInterval(),
+      exit = mockExit();
+    try {
+      const plugin = await loadPlugin(`pull-reset-${shape}`);
+      let release;
+      const eventGate = new Promise((resolve) => {
+        release = resolve;
+      });
+      const unsubscribe = await plugin.setup(
+        makeContext(
           (async function* () {
             clock.advance(30_000);
             yield { type: "message.updated", properties: { sessionID: "s2" } };
             await eventGate;
           })(),
-      },
-    });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    clock.advance(31_000);
-    interval.callback();
-    assert.equal(exit.code, null);
-    assert.equal(existsSync(markerPath(dir)), false);
-    release();
-    unsubscribe();
-  } finally {
-    exit.restore();
-    interval.restore();
-    clock.restore();
-    env();
-    cleanup();
-  }
-});
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      clock.advance(31_000);
+      interval.callback();
+      assert.equal(exit.code, null);
+      assert.equal(existsSync(markerPath(dir)), false);
+      release();
+      unsubscribe();
+    } finally {
+      exit.restore();
+      interval.restore();
+      clock.restore();
+      env();
+      cleanup();
+    }
+  });
+}
 
 test("v2 silent pull expires and writes zero_progress", async () => {
   const { dir, cleanup } = withTempDir("v2-expiry");
@@ -346,6 +362,100 @@ test("v2 silent pull expires and writes zero_progress", async () => {
       "zero_progress",
     );
     unsubscribe();
+  } finally {
+    exit.restore();
+    interval.restore();
+    clock.restore();
+    env();
+    cleanup();
+  }
+});
+
+test("ended v2 stream plus cleanup return disarms the timer", async () => {
+  const { dir, cleanup } = withTempDir("disarm-cleanup");
+  const env = setEnv({
+    MODEL: "opencode/big-pickle",
+    RUNNER_TEMP: dir,
+    NO_OUTPUT_TIMEOUT_MINUTES: "1",
+  });
+  const clock = mockNow(0),
+    interval = mockInterval(),
+    exit = mockExit();
+  try {
+    const plugin = await loadPlugin("disarm-cleanup");
+    const unsubscribe = await plugin.setup(v2Context([]));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    unsubscribe();
+    assert.equal(interval.clears.length, 1);
+    clock.advance(61_000);
+    interval.callback();
+    assert.equal(exit.code, null);
+    assert.equal(existsSync(markerPath(dir)), false);
+  } finally {
+    exit.restore();
+    interval.restore();
+    clock.restore();
+    env();
+    cleanup();
+  }
+});
+
+test("v1 dispose hook disarms the timer", async () => {
+  const { dir, cleanup } = withTempDir("disarm-dispose");
+  const env = setEnv({
+    MODEL: "opencode/big-pickle",
+    RUNNER_TEMP: dir,
+    NO_OUTPUT_TIMEOUT_MINUTES: "1",
+  });
+  const clock = mockNow(0),
+    interval = mockInterval(),
+    exit = mockExit();
+  try {
+    const plugin = await loadPlugin("disarm-dispose");
+    const hooks = await plugin.server({});
+    await hooks.dispose();
+    assert.equal(interval.clears.length, 1);
+    clock.advance(61_000);
+    interval.callback();
+    assert.equal(exit.code, null);
+    assert.equal(existsSync(markerPath(dir)), false);
+  } finally {
+    exit.restore();
+    interval.restore();
+    clock.restore();
+    env();
+    cleanup();
+  }
+});
+
+test("data-shaped v2 events reset the clock and record the sessionID", async () => {
+  const { dir, cleanup } = withTempDir("data-shape");
+  const env = setEnv({
+    MODEL: "opencode/big-pickle",
+    RUNNER_TEMP: dir,
+    OPENCODE_FATAL_STAGE: "coordinator",
+    NO_OUTPUT_TIMEOUT_MINUTES: "1",
+  });
+  const clock = mockNow(0),
+    interval = mockInterval(),
+    exit = mockExit();
+  try {
+    const plugin = await loadPlugin("data-shape");
+    const hooks = await plugin.server({});
+    clock.advance(30_000);
+    await hooks.event({
+      event: { type: "message.updated", data: { sessionID: "s-data" } },
+    });
+    clock.advance(31_000);
+    interval.callback();
+    assert.equal(exit.code, null);
+    clock.advance(30_001);
+    assert.throws(() => interval.callback(), /exit/);
+    assert.equal(exit.code, 1);
+    assert.equal(
+      JSON.parse(readFileSync(markerPath(dir), "utf8")).sessionID,
+      "s-data",
+    );
   } finally {
     exit.restore();
     interval.restore();

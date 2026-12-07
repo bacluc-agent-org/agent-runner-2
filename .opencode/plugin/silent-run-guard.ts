@@ -7,6 +7,7 @@ let lastActivity = Date.now();
 let lastSessionID = "unknown";
 let limitMs = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
+let disarmed = false;
 
 // shortcut: total event silence cannot distinguish a genuinely stalled run from a long task subagent call that emits no events; do not arm on session.idle.
 function arm(): void {
@@ -20,6 +21,14 @@ function arm(): void {
   timer.unref();
 }
 
+function disarm(): void {
+  disarmed = true;
+  if (timer) {
+    clearInterval(timer);
+    timer = undefined;
+  }
+}
+
 function track(event: AnyEvent): void {
   lastActivity = Date.now();
   const e = event as any;
@@ -29,6 +38,7 @@ function track(event: AnyEvent): void {
 }
 
 function check(): void {
+  if (disarmed) return;
   if (Date.now() - lastActivity < limitMs) return;
   if (timer) {
     clearInterval(timer);
@@ -84,7 +94,10 @@ async function startPullLoop(
       console.error("silent-run-guard: event stream failed:", String(error));
     }
   })();
-  return () => controller.abort();
+  return () => {
+    disarm();
+    controller.abort();
+  };
 }
 
 function describeSetupContext(context: unknown): string {
@@ -100,6 +113,9 @@ const plugin = {
     return {
       event: async ({ event }: { event: AnyEvent }) => {
         track(event);
+      },
+      dispose: async () => {
+        disarm();
       },
     };
   },
