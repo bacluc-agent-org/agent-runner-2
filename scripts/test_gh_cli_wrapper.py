@@ -35,14 +35,18 @@ def verify_installed():
         env = dict(os.environ, TEST_LOG=str(Path(directory) / "log"), TEST_STATUS="23")
         log = Path(env["TEST_LOG"])
         for repo in ("BaClUc-AgEnT/ecamp3", "bacluc-agent-org/r"):
-            argv = ["pr", "create", "-R", repo, "--body-file", "-"]
-            result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
-                                    cwd=directory, env=env, input="body from stdin",
-                                    capture_output=True, text=True)
-            assert result.returncode == 23, result.stderr
-            assert json.loads(result.stdout) == {"argv": argv, "stdin": "body from stdin"}
-            assert result.stderr == "backend stderr\n"
-            log.unlink()
+            for argv in (
+                ["pr", "create", "-R", repo, "--body-file", "-"],
+                ["issue", "comment", "1", "-R", repo, "--body-file", "-"],
+                ["pr", "comment", "1", "-R", repo, "--body-file", "-"],
+            ):
+                result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
+                                        cwd=directory, env=env, input="body from stdin",
+                                        capture_output=True, text=True)
+                assert result.returncode == 23, result.stderr
+                assert json.loads(result.stdout) == {"argv": argv, "stdin": "body from stdin"}
+                assert result.stderr == "backend stderr\n"
+                log.unlink()
         result = subprocess.run(["bash", "-c", 'gh pr create -R ecamp/ecamp3 --base devel --head bacluc-agent:issue-221-move-doctrine-validate-to-required-ci'],
                                 cwd=directory, env=env, capture_output=True, text=True)
         assert result.returncode != 0
@@ -50,7 +54,12 @@ def verify_installed():
         assert not log.exists()
         for denied in ("gh pr create -R ecamp/ecamp3 --repo ecamp/ecamp3",
                        "gh pr create -R bacluc-agent-orgevil/r",
-                       "gh pr create --repo ecamp/ecamp3 --base devel --head bacluc-agent:issue-221-move-doctrine-validate-to-required-ci"):
+                       "gh pr create --repo ecamp/ecamp3 --base devel --head bacluc-agent:issue-221-move-doctrine-validate-to-required-ci",
+                       "gh issue comment 1 -R ecamp/ecamp3 --body report",
+                       "gh issue edit https://github.com/ecamp/ecamp3/issues/1 --title report",
+                       "gh pr comment 1 -R ecamp/ecamp3 --body report",
+                       "gh pr edit https://github.com/ecamp/ecamp3/pull/1 --title report",
+                       "gh api repos/ecamp/ecamp3/discussions/1/comments -XPOST -fbody=report"):
             result = subprocess.run(["bash", "-c", denied], cwd=directory, env=env,
                                     capture_output=True, text=True)
             assert result.returncode != 0, denied
@@ -168,9 +177,132 @@ class CliWrapperTest(unittest.TestCase):
         ):
             self.call(argv)
 
+    def test_issue_mutations(self):
+        for argv in (
+            ["issue", "comment", "234", "-R", "ecamp/ecamp3", "--body", "x"],
+            ["issue", "comment", "https://github.com/ecamp/ecamp3/issues/1", "--body", "x"],
+            ["issue", "comment", "234", "--body", "x"],
+            ["issue", "comment", "234", "-R", "BacLuc/r", "-R", "BacLuc/r"],
+            ["issue", "comment", "234", "-R", "BacLuc-evil/r"],
+            ["issue", "comment", "234", "-R", "evil.com/BacLuc/r"],
+            ["issue", "comment", "234", "-R", "github.com/ecamp/ecamp3"],
+            ["issue", "comment", "234", "-R", "BacLuc/r", "--unknown"],
+            ["issue", "comment"],
+            ["issue", "comment", "234", "235", "-R", "BacLuc/r"],
+            ["issue", "edit", "1", "--title", "x"],
+            ["issue", "edit", "1", "https://github.com/ecamp/ecamp3/issues/2", "-R", "BacLuc/r"],
+            ["issue", "edit", "https://github.com/ecamp/ecamp3/issues/1", "--title", "x"],
+            ["issue", "close", "1", "-R", "ecamp/ecamp3", "--comment", "bye"],
+            ["issue", "reopen", "1", "-R", "ecamp/ecamp3"],
+            ["issue", "lock", "1", "-R", "ecamp/ecamp3"],
+            ["issue", "unlock", "1", "-R", "ecamp/ecamp3"],
+            ["issue", "pin", "1", "-R", "ecamp/ecamp3"],
+            ["issue", "unpin", "1", "-R", "ecamp/ecamp3"],
+            ["issue", "transfer", "1", "ecamp/ecamp3", "-R", "BacLuc/r"],
+            ["issue", "transfer", "1", "evil.com/BacLuc/r", "-R", "BacLuc/r"],
+            ["issue", "develop", "1", "--branch-repo", "ecamp/ecamp3", "-R", "BacLuc/r"],
+            ["issue", "delete", "1", "-R", "ecamp/ecamp3", "--yes"],
+            ["issue", "create", "-R", "ecamp/ecamp3", "--title", "x", "--body", "y"],
+            ["issue", "new", "-R", "BacLuc-evil/r", "--title", "x"],
+            ["issue", "create", "--title", "x"],
+            ["issue", "create", "-R", "BacLuc/r", "-R", "BacLuc/r"],
+            ["issue", "artifact", "list", "1", "-R", "BacLuc/r"],
+            ["issue", "bogus", "1"],
+        ):
+            self.call(argv, False)
+        for argv in (
+            ["issue", "view", "1", "-R", "ecamp/ecamp3"],
+            ["issue", "list", "-R", "ecamp/ecamp3"],
+            ["issue", "status", "-R", "ecamp/ecamp3"],
+            ["issue", "comment", "234", "-R", "BacLuc/r", "--body", "hi"],
+            ["issue", "comment", "234", "-RBacLuc/r", "-b", "hi"],
+            ["issue", "comment", "234", "--repo=BacLuc/r", "--body-file", "-"],
+            ["issue", "comment", "https://github.com/BaClUc-AgEnT/r/issues/1", "--body", "hi"],
+            ["issue", "comment", "1", "-R", "bacluc-agent-org/r", "--attach", "x.png#alt",
+             "--edit-last", "--create-if-none", "--yes"],
+            ["issue", "edit", "1", "2", "-R", "BacLuc/r", "--add-label", "bug",
+             "--remove-label", "wontfix", "--title", "x"],
+            ["issue", "edit", "https://github.com/BacLuc/r/issues/1", "--body-file", "-"],
+            ["issue", "close", "1", "-R", "BacLuc/r", "--comment", "done", "--reason", "completed"],
+            ["issue", "reopen", "1", "-R", "BacLuc/r", "--comment", "again"],
+            ["issue", "lock", "1", "-R", "BacLuc/r", "--reason", "spam"],
+            ["issue", "unlock", "1", "-R", "BacLuc/r"],
+            ["issue", "pin", "1", "-R", "BacLuc/r"],
+            ["issue", "unpin", "1", "-R", "BacLuc/r"],
+            ["issue", "transfer", "1", "bacluc-agent/r", "-R", "BacLuc/r"],
+            ["issue", "develop", "1", "--branch-repo", "bacluc-agent/r", "-R", "BacLuc/r",
+             "--base", "main", "-n", "x", "-c"],
+            ["issue", "delete", "1", "-R", "BacLuc/r", "--yes"],
+            ["issue", "create", "-R", "BacLuc/r", "--title", "x", "--body", "y"],
+            ["issue", "new", "--repo=BaClUc/r", "--title", "x"],
+            ["issue", "-RBacLuc/r", "comment", "1", "--body", "hi"],
+        ):
+            self.call(argv)
+
+    def test_pr_mutations(self):
+        for argv in (
+            ["pr", "comment", "1", "-R", "ecamp/ecamp3", "--body", "x"],
+            ["pr", "comment", "1", "--body", "x"],
+            ["pr", "comment", "https://github.com/ecamp/ecamp3/pull/1", "--body", "x"],
+            ["pr", "comment", "1", "-R", "BacLuc/r", "-R", "BacLuc/r"],
+            ["pr", "comment", "1", "-R", "BacLuc-evil/r", "--body", "x"],
+            ["pr", "edit", "1", "-R", "ecamp/ecamp3", "--title", "x"],
+            ["pr", "edit", "1", "--title", "x"],
+            ["pr", "edit", "https://github.com/ecamp/ecamp3/pull/1", "--add-label", "bug"],
+            ["pr", "review", "1", "-R", "ecamp/ecamp3", "--approve", "--body", "x"],
+            ["pr", "review", "1", "--body", "x"],
+            ["pr", "close", "1", "-R", "ecamp/ecamp3", "-c", "bye"],
+            ["pr", "reopen", "1", "-R", "ecamp/ecamp3"],
+            ["pr", "lock", "1", "-R", "ecamp/ecamp3"],
+            ["pr", "unlock", "1", "-R", "ecamp/ecamp3"],
+            ["pr", "ready", "1", "-R", "ecamp/ecamp3", "--undo"],
+            ["pr", "update-branch", "1", "-R", "ecamp/ecamp3", "--rebase"],
+            ["pr", "comment", "1", "-R", "BacLuc/r", "--unknown"],
+            ["pr", "bogus", "1", "-R", "BacLuc/r"],
+        ):
+            self.call(argv, False)
+        for argv in (
+            ["pr", "view", "10800", "-R", "ecamp/ecamp3"],
+            ["pr", "list", "-R", "ecamp/ecamp3"],
+            ["pr", "checks", "1", "-R", "ecamp/ecamp3"],
+            ["pr", "diff", "1", "-R", "ecamp/ecamp3"],
+            ["pr", "checkout", "1", "-R", "ecamp/ecamp3"],
+            ["pr", "comment", "1", "-R", "BaClUc/r", "--body", "x"],
+            ["pr", "comment", "1", "-R", "BacLuc/r", "--body-file", "-"],
+            ["pr", "comment", "https://github.com/bacluc-agent/r/pull/1", "--body", "x"],
+            ["pr", "comment", "-R", "BacLuc/r", "--body", "x"],
+            ["pr", "comment", "feature/branch", "-R", "BacLuc/r", "--body", "x"],
+            ["pr", "edit", "1", "-R", "BacLuc/r", "--add-reviewer", "@me",
+             "--remove-label", "x", "--title", "y"],
+            ["pr", "edit", "https://github.com/BacLuc/r/pull/1", "--body-file", "-"],
+            ["pr", "review", "1", "-R", "BacLuc/r", "--approve", "--body", "ok"],
+            ["pr", "close", "1", "-R", "BacLuc/r", "-c", "done", "-d"],
+            ["pr", "reopen", "1", "-R", "BacLuc/r", "-c", "again"],
+            ["pr", "lock", "1", "-R", "BacLuc/r", "-r", "spam"],
+            ["pr", "unlock", "1", "-R", "BacLuc/r"],
+            ["pr", "ready", "1", "-R", "BacLuc/r", "--undo=false"],
+            ["pr", "update-branch", "1", "-R", "BacLuc/r", "--rebase=false"],
+        ):
+            self.call(argv)
+
+    def test_discussion_comments(self):
+        for argv in (
+            ["api", "repos/ecamp/ecamp3/discussions/1/comments", "-XPOST", "-fbody=x"],
+            ["api", "repos/ecamp/ecamp3/discussions/1/comments", "-fbody=x"],
+            ["api", "repos/ecamp/ecamp3/discussions/comments/1", "-XPATCH", "-fbody=x"],
+            ["api", "repos/ecamp/ecamp3/discussions/comments/1", "-XDELETE"],
+        ):
+            self.call(argv, False)
+        for argv in (
+            ["api", "repos/BacLuc/r/discussions/1/comments", "-XPOST", "-fbody=x"],
+            ["api", "repos/BacLuc/r/discussions/comments/1", "-XPATCH", "-fbody=x"],
+            ["api", "repos/ecamp/ecamp3/discussions/1/comments"],
+            ["api", "repos/ecamp/ecamp3/discussions/1"],
+        ):
+            self.call(argv)
+
     def test_other_calls_and_aliases(self):
-        for argv in (["issue", "comment", "234", "-R", "outsider/r", "--body", "pr create"],
-                     ["pr", "view", "10800", "-R", "ecamp/ecamp3"], ["search", "issues", "test"],
+        for argv in (["pr", "view", "10800", "-R", "ecamp/ecamp3"], ["search", "issues", "test"],
                      ["repo", "fork", "ecamp/ecamp3", "--org", "bacluc-agent"],
                      ["workflow", "run", "ci.yml", "--ref", "issue-234"],
                       ["api", "repos/BacLuc/r/issues/1/comments", "-fbody=test"],
@@ -180,6 +312,7 @@ class CliWrapperTest(unittest.TestCase):
                      ["api", "repos/ecamp/ecamp3/actions/workflows/ci.yml/dispatches", "-fref=main"]):
             self.call(argv, TEST_STATUS="17")
         for argv in (
+            ["issue", "comment", "234", "-R", "outsider/r", "--body", "pr create"],
             ["api", "repos/ecamp/ecamp3/issues/1/comments", "-XPOST", "-fbody=test"],
             ["api", "repos/ecamp/ecamp3/git/refs", "-XPOST", "-fref=refs/heads/x"],
             ["api", "user/repos", "-XPOST", "-fname=test"],

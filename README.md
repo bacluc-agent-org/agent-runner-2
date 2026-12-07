@@ -139,10 +139,18 @@ The installer saves the real CLI's absolute path before changing PATH.
   `bacluc-agent` or `bacluc-agent-org`; implicit destinations fail closed. The
   REST revert endpoint `repos/OWNER/REPO/pulls/N/reverts` is checked the same
   way.
-- REST PR creation is checked too, including implicit POST via fields or
-  `--input`. Ambiguous options, noncanonical paths and routing overrides fail
-  closed. Ordinary REST reads, issue comments, PATCH, forks and dispatches remain
-  available; accepted calls preserve arguments, stdin, output and exit status.
+- `gh issue` and `gh pr` mutations — comment, edit, close, reopen, review,
+  lock/unlock, pin/unpin, ready, update-branch, transfer, develop, delete and
+  create/new — require an explicit `-R`/`--repo` or a github.com issue/PR URL
+  targeting `BacLuc`, `bacluc-agent` or `bacluc-agent-org`; implicit
+  destinations, multiple repositories and lookalike owners fail closed.
+  Read-only subcommands such as `view`, `list`, `status`, `checks` and `diff`
+  stay available; merge and revert keep the rules above.
+- REST mutations are checked too, including implicit POST via fields or
+  `--input`; this covers issue, pull request and discussion comments. Ambiguous
+  options, noncanonical paths and routing overrides fail closed. Ordinary REST
+  reads, forks and workflow dispatches remain available; accepted calls preserve
+  arguments, stdin, output and exit status.
 - Direct `gh api graphql`, configured alias execution, alias management and
   extension commands are denied. Use builtin CLI commands or canonical REST
   endpoints instead. Unknown builtin commands/options on guarded routes require
