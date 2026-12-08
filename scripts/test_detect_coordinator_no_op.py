@@ -168,3 +168,21 @@ def test_agent_defines_tool_less_primary_classifier():
     assert "mode: primary" in agent
     assert "temperature: 0.1" in agent
     assert '"*": deny' in agent
+
+
+def test_workflow_completion_gate_wiring():
+    workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/opencode.yml").read_text()
+    detector = workflow[
+        workflow.index("- name: Detect no-op coordinator output") : workflow.index("- name: Completion gate")
+    ]
+    gate = workflow[workflow.index("- name: Completion gate") : workflow.index("- name: Dump debug output")]
+    assert 'python3 "$RUNNER_TEMP/agent-runner/scripts/detect_coordinator_no_op.py"' in detector
+    assert "steps.fatal-guard.outputs.fatal-model == ''" in detector
+    assert "steps.fatal-guard.outputs.fatal-model == ''" in gate
+    assert "(inputs.agent || 'coordinator') == 'coordinator'" in detector
+    assert "(inputs.agent || 'coordinator') == 'coordinator'" in gate
+    assert '[[ "${VERDICT:-unknown}" == NO_OP && "$changed" != true && "$marker" != true ]]' in gate
+    assert "grep -qxF 'AGENT_RESULT: NO_CODE_CHANGE'" in gate
+    assert "failure_mode=incomplete" in gate
+    assert "exit 1" in gate
+    assert workflow.count("steps.completion-gate.outputs.failure_mode") == 3

@@ -687,7 +687,7 @@ jobs:
 
       - name: Detect no-op coordinator output
         id: no-op
-        if: always() && steps.select-model.outcome == 'success' && steps.coordinator.outputs.coordinator_status == '0' && (inputs.agent || 'coordinator') == 'coordinator'
+        if: always() && steps.select-model.outcome == 'success' && steps.fatal-guard.outputs.fatal-model == '' && steps.coordinator.outputs.coordinator_status == '0' && (inputs.agent || 'coordinator') == 'coordinator'
         continue-on-error: true
         timeout-minutes: 5
         shell: bash
@@ -698,10 +698,12 @@ jobs:
           exit_code=2
           if [[ -s "$RUNNER_TEMP/coordinator.out" ]]; then
             exit_code=0
-            python3 "$GITHUB_WORKSPACE/scripts/detect_coordinator_no_op.py" \
+            python3 "$RUNNER_TEMP/agent-runner/scripts/detect_coordinator_no_op.py" \
               --transcript "$RUNNER_TEMP/coordinator.out" \
               --output "$RUNNER_TEMP/no-op-verdict.txt" \
               --model "$MODEL" || exit_code=$?
+          else
+            echo '::warning::no coordinator output to classify'
           fi
           verdict="$(tr -d '\r\n' < "$RUNNER_TEMP/no-op-verdict.txt" 2>/dev/null || true)"
           case "$exit_code" in
@@ -713,7 +715,7 @@ jobs:
 
       - name: Completion gate
         id: completion-gate
-        if: always() && steps.select-model.outcome == 'success' && steps.coordinator.outputs.coordinator_status == '0' && (inputs.agent || 'coordinator') == 'coordinator'
+        if: always() && steps.select-model.outcome == 'success' && steps.fatal-guard.outputs.fatal-model == '' && steps.coordinator.outputs.coordinator_status == '0' && (inputs.agent || 'coordinator') == 'coordinator'
         shell: bash
         env:
           VERDICT: ${{ steps.no-op.outputs.verdict }}
