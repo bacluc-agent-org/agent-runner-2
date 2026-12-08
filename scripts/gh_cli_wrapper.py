@@ -16,7 +16,8 @@ def owned_repo(repo):
         deny("use an explicit github.com OWNER/REPO")
     owner, name = repo.split("/")
     if owner.lower() not in {"bacluc", "bacluc-agent", "bacluc-agent-org"} or name in {".", ".."}:
-        deny("create the PR in the bacluc-agent fork, not the upstream repository")
+        deny("use an owned repository (BacLuc, bacluc-agent or bacluc-agent-org); "
+             "for outsider repositories open the PR in the bacluc-agent fork")
 
 
 def options(args, values, switches):
@@ -45,7 +46,7 @@ def options(args, values, switches):
     return positional, parsed
 
 
-def validate_pr(args):
+def split_repo_prefix(args):
     prefix = []
     while args and (args[0] in {"-R", "--repo"} or args[0].startswith(("-R", "--repo="))):
         flag, *args = args
@@ -55,26 +56,105 @@ def validate_pr(args):
                 deny("missing repository")
             value, *args = args
             prefix.append(value)
+    return prefix, args
+
+
+def selector_repo(selector, endpoint):
+    match = re.fullmatch(
+        rf"https?://github\.com/([^/]+/[^/]+)/{endpoint}/[0-9]+/?", selector, re.IGNORECASE
+    )
+    if match:
+        return match.group(1)
+    if "://" in selector or selector.lower().startswith("github.com/"):
+        deny(f"use a canonical github.com {endpoint} URL or an explicit -R/--repo")
+    return None
+
+
+def validate_target(prefix, args, label, values, switches, endpoint, minimum=0, maximum=None):
+    positional, parsed = options(prefix + args[1:], values, switches)
+    if len(positional) < minimum or (maximum is not None and len(positional) > maximum):
+        deny(f"{label} requires the expected issue/PR selector")
+    repos = parsed.get("repo", [])
+    if len(repos) > 1:
+        deny(f"{label} requires at most one explicit -R/--repo destination")
+    if repos:
+        owned_repo(repos[0])
+    needs_repo = False
+    for selector in positional:
+        repo = selector_repo(selector, endpoint)
+        if repo:
+            owned_repo(repo)
+        else:
+            needs_repo = True
+    if not repos and (needs_repo or not positional):
+        deny(f"{label} requires an explicit -R/--repo destination or a github.com {endpoint} URL")
+    return positional, parsed
+
+
+PR_READ_ONLY = {"view", "list", "status", "checks", "diff", "checkout", "co"}
+
+PR_SPECS = {
+    "comment": (
+        {"--attach": "attach", "-b": "body", "--body": "body",
+         "-F": "body-file", "--body-file": "body-file"},
+        {"-e", "--editor", "-w", "--web", "--create-if-none", "--delete-last",
+         "--edit-last", "--yes"},
+    ),
+    "edit": (
+        {"--add-assignee": "add-assignee", "--add-label": "add-label",
+         "--add-project": "add-project", "--add-reviewer": "add-reviewer",
+         "--attach": "attach", "-B": "base", "--base": "base", "-b": "body",
+         "--body": "body", "-F": "body-file", "--body-file": "body-file",
+         "-m": "milestone", "--milestone": "milestone",
+         "--remove-assignee": "remove-assignee", "--remove-label": "remove-label",
+         "--remove-project": "remove-project", "--remove-reviewer": "remove-reviewer",
+         "-t": "title", "--title": "title"},
+        {"--remove-milestone"},
+    ),
+    "close": ({"-c": "comment", "--comment": "comment"}, {"-d", "--delete-branch"}),
+    "reopen": ({"-c": "comment", "--comment": "comment"}, set()),
+    "review": (
+        {"-b": "body", "--body": "body", "-F": "body-file", "--body-file": "body-file"},
+        {"-a", "--approve", "-c", "--comment", "-r", "--request-changes"},
+    ),
+    "lock": ({"-r": "reason", "--reason": "reason"}, set()),
+    "unlock": ({}, set()),
+    "ready": ({}, {"--undo"}),
+    "update-branch": ({}, {"--rebase"}),
+}
+
+
+def validate_pr(args):
+    prefix, args = split_repo_prefix(args)
     if not args or args[0].startswith("-"):
         deny("use gh pr SUBCOMMAND followed by options")
-    if args[0] in {"merge", "revert"}:
+    sub = args[0]
+    if sub in {"merge", "revert"}:
         validate_pr_mutation(prefix, args)
         return
-    if args[0] not in {"create", "new"}:
+    if sub in {"create", "new"}:
+        values = {key: "repo" for key in ("-R", "--repo")}
+        values.update({key: key for key in (
+            "-a", "--assignee", "--attach", "-B", "--base", "-b", "--body", "-F", "--body-file",
+            "-H", "--head", "-l", "--label", "-m", "--milestone", "-p", "--project", "--recover",
+            "-r", "--reviewer", "-T", "--template", "-t", "--title",
+        )})
+        positional, parsed = options(prefix + args[1:], values, {
+            "-d", "--draft", "--dry-run", "-e", "--editor", "-f", "--fill", "--fill-first",
+            "--fill-verbose", "--no-maintainer-edit", "-w", "--web", "--help",
+        })
+        if positional or len(parsed.get("repo", [])) != 1:
+            deny("PR creation requires exactly one explicit -R/--repo destination")
+        owned_repo(parsed["repo"][0])
         return
-    values = {key: "repo" for key in ("-R", "--repo")}
-    values.update({key: key for key in (
-        "-a", "--assignee", "--attach", "-B", "--base", "-b", "--body", "-F", "--body-file",
-        "-H", "--head", "-l", "--label", "-m", "--milestone", "-p", "--project", "--recover",
-        "-r", "--reviewer", "-T", "--template", "-t", "--title",
-    )})
-    positional, parsed = options(prefix + args[1:], values, {
-        "-d", "--draft", "--dry-run", "-e", "--editor", "-f", "--fill", "--fill-first",
-        "--fill-verbose", "--no-maintainer-edit", "-w", "--web", "--help",
-    })
-    if positional or len(parsed.get("repo", [])) != 1:
-        deny("PR creation requires exactly one explicit -R/--repo destination")
-    owned_repo(parsed["repo"][0])
+    if sub in PR_READ_ONLY:
+        return
+    if sub not in PR_SPECS:
+        deny(f"unsupported pr subcommand {sub}")
+    values, switches = PR_SPECS[sub]
+    values = {"-R": "repo", "--repo": "repo", **values}
+    validate_target(prefix, args, f"PR {sub}", values, switches | {"--help"}, "pull",
+                    minimum=0, maximum=1)
 
 
 def validate_pr_mutation(prefix, args):
@@ -99,6 +179,102 @@ def validate_pr_mutation(prefix, args):
         owned_repo(url_repo)
     if not repos and not url_repo:
         deny(f"PR {args[0]} requires an explicit -R/--repo destination or a github.com PR URL")
+
+
+ISSUE_READ_ONLY = {"list", "view", "status"}
+
+ISSUE_SPECS = {
+    "comment": (
+        {"-b": "body", "--body": "body", "-F": "body-file", "--body-file": "body-file",
+         "--attach": "attach"},
+        {"-e", "--editor", "-w", "--web", "--create-if-none", "--delete-last",
+         "--edit-last", "--yes"},
+    ),
+    "edit": (
+        {"--add-assignee": "add-assignee", "--add-blocked-by": "add-blocked-by",
+         "--add-blocking": "add-blocking", "--add-label": "add-label",
+         "--add-project": "add-project", "--add-sub-issue": "add-sub-issue",
+         "--attach": "attach", "-b": "body", "--body": "body", "-F": "body-file",
+         "--body-file": "body-file", "-m": "milestone", "--milestone": "milestone",
+         "--parent": "parent", "--remove-assignee": "remove-assignee",
+         "--remove-blocked-by": "remove-blocked-by", "--remove-blocking": "remove-blocking",
+         "--remove-label": "remove-label", "--remove-project": "remove-project",
+         "--remove-sub-issue": "remove-sub-issue", "-t": "title", "--title": "title",
+         "--type": "type"},
+        {"--remove-milestone", "--remove-parent", "--remove-type"},
+    ),
+    "close": (
+        {"-c": "comment", "--comment": "comment", "--duplicate-of": "duplicate-of",
+         "-r": "reason", "--reason": "reason"},
+        set(),
+    ),
+    "reopen": ({"-c": "comment", "--comment": "comment"}, set()),
+    "lock": ({"-r": "reason", "--reason": "reason"}, set()),
+    "unlock": ({}, set()),
+    "pin": ({}, set()),
+    "unpin": ({}, set()),
+    "transfer": ({}, set()),
+    "develop": (
+        {"-b": "base", "--base": "base", "--branch-repo": "branch-repo",
+         "-n": "name", "--name": "name", "--worktree": "worktree"},
+        {"-c", "--checkout", "-l", "--list"},
+    ),
+    "delete": ({}, {"--yes"}),
+}
+
+CREATE_VALUES = {
+    "-a": "assignee", "--assignee": "assignee", "--attach": "attach",
+    "--blocked-by": "blocked-by", "--blocking": "blocking", "-b": "body", "--body": "body",
+    "-F": "body-file", "--body-file": "body-file", "-l": "label", "--label": "label",
+    "-m": "milestone", "--milestone": "milestone", "--parent": "parent",
+    "-p": "project", "--project": "project", "--recover": "recover",
+    "-T": "template", "--template": "template", "-t": "title", "--title": "title",
+    "--type": "type",
+}
+CREATE_SWITCHES = {"-e", "--editor", "-w", "--web"}
+
+
+def validate_issue(args):
+    prefix, args = split_repo_prefix(args)
+    if not args or args[0].startswith("-"):
+        deny("use gh issue SUBCOMMAND followed by options")
+    sub = args[0]
+    if sub in ISSUE_READ_ONLY:
+        return
+    if sub in {"create", "new"}:
+        positional, parsed = options(
+            prefix + args[1:], {"-R": "repo", "--repo": "repo", **CREATE_VALUES},
+            CREATE_SWITCHES | {"--help"},
+        )
+        if positional or len(parsed.get("repo", [])) != 1:
+            deny("issue creation requires exactly one explicit -R/--repo destination")
+        owned_repo(parsed["repo"][0])
+        return
+    if sub not in ISSUE_SPECS:
+        deny(f"unsupported issue subcommand {sub}")
+    values, switches = ISSUE_SPECS[sub]
+    values = {"-R": "repo", "--repo": "repo", **values}
+    switches = switches | {"--help"}
+    if sub == "transfer":
+        positional, parsed = options(prefix + args[1:], values, switches)
+        if len(positional) != 2:
+            deny("issue transfer requires an issue selector and a destination repository")
+        if len(parsed.get("repo", [])) > 1:
+            deny("issue transfer requires at most one explicit -R/--repo destination")
+        if parsed.get("repo"):
+            owned_repo(parsed["repo"][0])
+        source = selector_repo(positional[0], "issues")
+        if source:
+            owned_repo(source)
+        elif not parsed.get("repo"):
+            deny("issue transfer requires an explicit -R/--repo destination or a github.com issue URL")
+        owned_repo(positional[1])
+        return
+    _, parsed = validate_target(prefix, args, f"issue {sub}", values, switches, "issues",
+                                minimum=1, maximum=None if sub == "edit" else 1)
+    if sub == "develop":
+        for repo in parsed.get("branch-repo", []):
+            owned_repo(repo)
 
 
 def validate_api(args):
@@ -184,6 +360,8 @@ def main():
         deny("only github.com is supported")
     if args[0] == "pr":
         validate_pr(args[1:])
+    elif args[0] == "issue":
+        validate_issue(args[1:])
     elif args[0] == "api":
         validate_api(args[1:])
     os.execv(backend, [backend, *args])
