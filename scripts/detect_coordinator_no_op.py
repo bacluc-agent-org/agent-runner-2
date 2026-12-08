@@ -66,7 +66,11 @@ def main(argv=None):
         else:
             parsed = parse_verdict(completed.stdout)
             if completed.returncode != 0:
-                print(f"error: opencode exited {completed.returncode}", file=sys.stderr)
+                print(
+                    f"error: opencode exited {completed.returncode}: "
+                    f"{completed.stderr[-2000:]!r}",
+                    file=sys.stderr,
+                )
             elif parsed is None:
                 print(f"error: no verdict in opencode output: {completed.stdout!r}", file=sys.stderr)
             else:
