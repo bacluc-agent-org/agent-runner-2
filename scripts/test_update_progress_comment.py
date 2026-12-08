@@ -335,6 +335,15 @@ def test_coordinator_and_subagents_receive_canonical_progress_policy():
     assert 'Pass these rules verbatim into every subagent prompt' in policy
 
 
+def test_stalled_pr_prevention_rule_is_present():
+    root = upc.TEMPLATE.parent.parent
+    policy = (root / "scripts/progress-reporting.txt").read_text(encoding="utf-8")
+    assert "If you cannot do it, just close the PR and start a new one from the main branch" in policy
+    assert "gh pr close" in policy
+    assert "closed PR URL" in policy
+    assert "replacement PR URL" in policy
+
+
 def test_human_feedback_is_checked_before_finishing_progress():
     workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     result = workflow.split('- name: Post run-result comment', 1)[1]
