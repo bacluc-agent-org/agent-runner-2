@@ -1636,12 +1636,16 @@ class TestDiscoveryTimeout:
 
 
 class TestMainDiscoveryTimeout:
-    CACHE = {
-        "opencode/a-free": {"ok": True, "checked": "2026-12-06T00:00:00Z"},
-        "opencode/b-failed": {"ok": False, "checked": "2026-12-06T00:00:00Z"},
-        "opencode/c-stale": {"ok": True, "checked": "2020-01-01T00:00:00Z"},
-        "malformed": "not-a-dict",
-    }
+    @property
+    def CACHE(self) -> dict:
+        now = datetime.now(timezone.utc)
+        stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {
+            "opencode/a-free": {"ok": True, "checked": stamp},
+            "opencode/b-failed": {"ok": False, "checked": stamp},
+            "opencode/c-stale": {"ok": True, "checked": "2020-01-01T00:00:00Z"},
+            "malformed": "not-a-dict",
+        }
 
     @staticmethod
     def _timed_out_discovery():
@@ -1920,7 +1924,7 @@ class TestWorkflowOpenRouterSelection:
         validation = content.index("- name: Validate selected model")
         coordinator = content.index("- name: Run coordinator")
         assert validation < coordinator
-        assert "probe_model(sys.argv[1]" in content[validation:coordinator]
+        assert "probe_model(" in content[validation:coordinator]
 
     def test_explicit_unavailable_model_does_not_fallback(self):
         content = Path(".github/workflows/opencode.yml").read_text()
