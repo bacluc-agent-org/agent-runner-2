@@ -24,6 +24,10 @@ def truncate_transcript(text):
     for line in lines[:HEAD_LINES]:
         cost = len(line.encode()) + 1
         if cost > budget:
+            piece = line.encode()[: max(budget - 1, 0)].decode("utf-8", errors="ignore")
+            if piece:
+                head.append(piece)
+            budget -= len(piece.encode()) + 1
             break
         head.append(line)
         budget -= cost
@@ -31,6 +35,10 @@ def truncate_transcript(text):
     for line in reversed(lines[HEAD_LINES:]):
         cost = len(line.encode()) + 1
         if cost > budget:
+            piece = line.encode()[: max(budget - 1, 0)].decode("utf-8", errors="ignore")
+            if piece:
+                tail.append(piece)
+            budget -= len(piece.encode()) + 1
             break
         tail.append(line)
         budget -= cost

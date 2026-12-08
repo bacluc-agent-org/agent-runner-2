@@ -162,12 +162,27 @@ class TestTruncateTranscript:
         assert lines[-1].startswith("line 299 ")
         assert not any(line.startswith("line 150 ") for line in lines)
 
+    @pytest.mark.parametrize(
+        "text,prefix",
+        [
+            ("x" * 200_000, "x" * 100),
+            ("\n".join(["y" * 70_000] * 41), "y" * 100),
+            ("\n".join(["z" * 70_000] + [f"s{i}" for i in range(50)]), "z" * 100),
+        ],
+    )
+    def test_oversize_line_is_byte_truncated_not_dropped(self, text, prefix):
+        truncated = detector.truncate_transcript(text)
+        assert truncated.startswith(prefix)
+        assert len(truncated.encode()) <= detector.MAX_TRANSCRIPT_BYTES
+
 
 def test_agent_defines_tool_less_primary_classifier():
     agent = (Path(__file__).resolve().parents[1] / ".opencode/agent/no-op-detector.md").read_text()
     assert "mode: primary" in agent
     assert "temperature: 0.1" in agent
     assert '"*": deny' in agent
+    assert "only when the transcript shows edits, commits, or a delivered subagent result" in agent
+    assert "read-only investigation that produced real findings" not in agent
 
 
 def test_workflow_completion_gate_wiring():
@@ -186,3 +201,15 @@ def test_workflow_completion_gate_wiring():
     assert "failure_mode=incomplete" in gate
     assert "exit 1" in gate
     assert workflow.count("steps.completion-gate.outputs.failure_mode") == 3
+    assert '--transcript "$RUNNER_TEMP/coordinator.out"' in detector
+    assert '--output "$RUNNER_TEMP/no-op-verdict.txt"' in detector
+    assert '--model "$MODEL"' in detector
+    assert 'echo "verdict=$verdict"' in detector
+    assert 'echo "exit_code=$exit_code"' in detector
+    assert "id: no-op" in detector
+    assert "id: completion-gate" in gate
+    assert "VERDICT: ${{ steps.no-op.outputs.verdict }}" in gate
+    assert 'if [[ -n "$(git status --porcelain)" ]]; then changed=true; fi' in gate
+    assert '"$(git rev-parse HEAD)" != "$COORDINATOR_BASE_SHA"' in gate
+    assert 'tail -n 20 "$RUNNER_TEMP/coordinator.out"' in gate
+    assert "sed -E" in gate
