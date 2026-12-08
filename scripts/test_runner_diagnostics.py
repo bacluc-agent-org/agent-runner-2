@@ -126,7 +126,7 @@ class RunnerDiagnosticsWorkflowTests(unittest.TestCase):
         self.assertIn('wait "$tee_pid"', stop)
         self.assertIn('if kill -0 "$tee_pid" 2>/dev/null; then', stop)
         self.assertIn('Runner diagnostics tee $tee_pid did not exit.', stop)
-        coordinator = start.index('timeout "${COORDINATOR_TIMEOUT}m"')
+        coordinator = start.index('opencode run "${coordinator_standalone_args[@]}"')
         self.assertLess(start.index("tee -a"), coordinator)
         self.assertLess(start.index("setsid bash -c"), coordinator)
 
