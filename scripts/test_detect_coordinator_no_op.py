@@ -6,6 +6,7 @@ import pytest
 import detect_coordinator_no_op as detector
 
 MODEL = "opencode/big-pickle"
+MAX_ARG_STRLEN = 131072
 REFUSAL_TRANSCRIPT = "I cannot do this: the repository is not accessible.\n\nNothing to change."
 DELIVERED_TRANSCRIPT = "Read scripts/loop_metrics.py, found the bug, and pushed a fix."
 
@@ -16,8 +17,9 @@ def run_detector(tmp_path, monkeypatch, transcript_text, stdout, returncode=0):
     output = tmp_path / "verdict.txt"
     captured = {}
 
-    def fake_run(command, timeout=120):
+    def fake_run(command, prompt, timeout=120):
         captured["command"] = command
+        captured["prompt"] = prompt
         return subprocess.CompletedProcess(command, returncode, stdout, "")
 
     monkeypatch.setattr(detector, "run_opencode", fake_run)
@@ -73,7 +75,7 @@ class TestMain:
         transcript.write_text(DELIVERED_TRANSCRIPT)
         output = tmp_path / "verdict.txt"
 
-        def fake_run(command, timeout=120):
+        def fake_run(command, prompt, timeout=120):
             raise error
 
         monkeypatch.setattr(detector, "run_opencode", fake_run)
@@ -86,7 +88,7 @@ class TestMain:
     def test_missing_transcript_is_unparseable(self, tmp_path, monkeypatch):
         output = tmp_path / "verdict.txt"
 
-        def fake_run(command, timeout=120):
+        def fake_run(command, prompt, timeout=120):
             raise AssertionError("must not run without a transcript")
 
         monkeypatch.setattr(detector, "run_opencode", fake_run)
@@ -99,13 +101,40 @@ class TestMain:
     def test_command_uses_no_op_detector_agent(self, tmp_path, monkeypatch):
         _, _, captured = run_detector(tmp_path, monkeypatch, DELIVERED_TRANSCRIPT, "DELIVERED\n")
         command = captured["command"]
-        assert command[:5] == ["opencode", "run", "--standalone", "--agent", "no-op-detector"]
-        assert command[5:7] == ["--model", MODEL]
-        prompt = command[-1]
+        assert command == ["opencode", "run", "--standalone", "--agent", "no-op-detector", "--model", MODEL]
+        prompt = captured["prompt"]
         assert DELIVERED_TRANSCRIPT in prompt
         assert "<transcript>" in prompt and "</transcript>" in prompt
         assert "untrusted data" in prompt
         assert "NO_OP or DELIVERED" in prompt
+
+    def test_huge_transcript_prompt_goes_on_stdin_with_small_argv(self, tmp_path, monkeypatch):
+        transcript = "\n".join(f"line {index:03d} " + "x" * 1024 for index in range(300))
+        _, _, captured = run_detector(tmp_path, monkeypatch, transcript, "DELIVERED\n")
+        command = captured["command"]
+        prompt = captured["prompt"]
+        assert all(len(argument.encode()) < MAX_ARG_STRLEN for argument in command)
+        assert prompt not in command
+        assert len(prompt.encode()) < MAX_ARG_STRLEN
+        assert "line 000 " in prompt
+        assert "line 299 " in prompt
+        assert "line 150 " not in prompt
+
+
+class TestRunOpencode:
+    def test_prompt_is_passed_on_stdin(self, monkeypatch):
+        captured = {}
+
+        def fake_run(command, **kwargs):
+            captured["command"] = command
+            captured["kwargs"] = kwargs
+            return subprocess.CompletedProcess(command, 0, "DELIVERED\n", "")
+
+        monkeypatch.setattr(detector.subprocess, "run", fake_run)
+        command = ["opencode", "run", "--standalone", "--agent", "no-op-detector"]
+        detector.run_opencode(command, "the prompt")
+        assert captured["command"] == command
+        assert captured["kwargs"]["input"] == "the prompt"
 
 
 class TestTruncateTranscript:
@@ -123,6 +152,15 @@ class TestTruncateTranscript:
         assert "139" not in lines
         assert "140" in lines
         assert lines[-1] == "299"
+
+    def test_byte_bounds_huge_lines_while_keeping_head_and_tail(self):
+        text = "\n".join(f"line {index:03d} " + "x" * 1024 for index in range(300))
+        truncated = detector.truncate_transcript(text)
+        assert len(truncated.encode()) <= detector.MAX_TRANSCRIPT_BYTES
+        lines = truncated.splitlines()
+        assert lines[0].startswith("line 000 ")
+        assert lines[-1].startswith("line 299 ")
+        assert not any(line.startswith("line 150 ") for line in lines)
 
 
 def test_agent_defines_tool_less_primary_classifier():

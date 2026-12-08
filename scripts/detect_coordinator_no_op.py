@@ -6,13 +6,35 @@ import subprocess
 import sys
 
 VERDICT_RE = re.compile(r"\b(NO_OP|DELIVERED)\b")
+MAX_TRANSCRIPT_BYTES = 64 * 1024
+HEAD_LINES = 40
+TAIL_LINES = 160
 
 
 def truncate_transcript(text):
     lines = text.splitlines()
-    if len(lines) <= 200:
+    if len(lines) > HEAD_LINES + TAIL_LINES:
+        lines = lines[:HEAD_LINES] + lines[-TAIL_LINES:]
+        text = "\n".join(lines)
+    if len(text.encode()) <= MAX_TRANSCRIPT_BYTES:
         return text
-    return "\n".join(lines[:40] + lines[-160:])
+
+    budget = MAX_TRANSCRIPT_BYTES
+    head = []
+    for line in lines[:HEAD_LINES]:
+        cost = len(line.encode()) + 1
+        if cost > budget:
+            break
+        head.append(line)
+        budget -= cost
+    tail = []
+    for line in reversed(lines[HEAD_LINES:]):
+        cost = len(line.encode()) + 1
+        if cost > budget:
+            break
+        tail.append(line)
+        budget -= cost
+    return "\n".join(head + tail[::-1])
 
 
 def build_prompt(transcript):
@@ -25,8 +47,8 @@ def build_prompt(transcript):
     )
 
 
-def run_opencode(command, timeout=120):
-    return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+def run_opencode(command, prompt, timeout=120):
+    return subprocess.run(command, input=prompt, capture_output=True, text=True, timeout=timeout)
 
 
 def parse_verdict(stdout):
@@ -57,10 +79,9 @@ def main(argv=None):
             "no-op-detector",
             "--model",
             args.model,
-            build_prompt(truncate_transcript(transcript)),
         ]
         try:
-            completed = run_opencode(command)
+            completed = run_opencode(command, build_prompt(truncate_transcript(transcript)))
         except (subprocess.TimeoutExpired, OSError) as exc:
             print(f"error: opencode failed: {exc}", file=sys.stderr)
         else:
