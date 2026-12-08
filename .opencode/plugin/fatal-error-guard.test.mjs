@@ -441,6 +441,7 @@ test("plugin setup v2: benign event does not exit", async () => {
 
 test("plugin setup v1: client.event.subscribe {stream} exits on fatal", async () => {
   const tmp = freshTemp("v1-fatal");
+  const markerPath = `${tmp}/opencode-fatal.json`;
   const originalTemp = process.env.RUNNER_TEMP;
   process.env.RUNNER_TEMP = tmp;
   const exit = mockExit();
@@ -467,13 +468,13 @@ test("plugin setup v1: client.event.subscribe {stream} exits on fatal", async ()
     cleanup?.();
     exit.restore();
     process.env.RUNNER_TEMP = originalTemp;
-    assert.equal(exit.code, 1);
-    assert.equal(
-      JSON.parse(readFileSync(`${tmp}/opencode-fatal.json`)).sessionID,
-      "s2",
-    );
-    rmSync(tmp, { recursive: true, force: true });
   }
+  assert.equal(exit.code, 1);
+  const marker = JSON.parse(readFileSync(markerPath, "utf8"));
+  assert.equal(marker.reason, "auth");
+  assert.equal(marker.message, "bad key");
+  assert.equal(marker.sessionID, "s2");
+  rmSync(tmp, { recursive: true, force: true });
 });
 
 test("plugin setup v1: benign event does not exit", async () => {
@@ -521,11 +522,35 @@ test("plugin setup: missing event API fails with a diagnostic", async () => {
   assert.match(error.message, /expected v2/i);
 });
 
-test("plugin setup: incompatible event object fails setup", async () => {
+test("plugin setup: incompatible event object fails with a diagnostic", async () => {
+  const diagnostic = await captureConsoleError(async () => {
+    await assert.rejects(
+      () => plugin.setup({ event: { subscribe: "nope" } }),
+      /No usable event subscription API was found/,
+    );
+  });
+  assert.match(diagnostic, /fatal-error-guard/);
+  assert.match(diagnostic, /fatal handling is not installed/);
+});
+
+test("plugin setup: v2 subscription result is not an AsyncIterable", async () => {
   const diagnostic = await captureConsoleError(async () => {
     await assert.rejects(
       () => plugin.setup({ event: { subscribe: async () => ({}) } }),
       /v2 subscription result is not an AsyncIterable/,
+    );
+  });
+  assert.match(diagnostic, /fatal handling is not installed/);
+});
+
+test("plugin setup: v1 subscription result missing AsyncIterable stream fails setup", async () => {
+  const diagnostic = await captureConsoleError(async () => {
+    await assert.rejects(
+      () =>
+        plugin.setup({
+          client: { event: { subscribe: async () => ({ stream: {} }) } },
+        }),
+      /v1 subscription result does not contain an AsyncIterable stream/,
     );
   });
   assert.match(diagnostic, /fatal handling is not installed/);
