@@ -99,6 +99,35 @@ class TestMain:
         with open(output_path) as f:
             assert f"metrics={json.dumps(artifact)}\n" in f.read()
 
+    def test_env_incomplete_overrides_artifact_success(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        with open("loop-metrics.json", "w") as f:
+            json.dump(
+                {
+                    "steps": 12,
+                    "tokenCostPerStep": 0.042,
+                    "convergenceRate": 6,
+                    "failureMode": "success",
+                    "terminatedAt": "2026-09-20T12:00:00+00:00",
+                },
+                f,
+            )
+        summary_path = tmp_path / "summary.md"
+        output_path = tmp_path / "output.txt"
+        monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+        monkeypatch.setenv("LOOP_STEPS", "0")
+        monkeypatch.setenv("LOOP_FAILURE_MODE", "incomplete")
+
+        assert loop_metrics.main() == 0
+
+        assert "| Failure mode | incomplete |" in summary_path.read_text()
+        assert "| Mode source | env |" in summary_path.read_text()
+        with open("loop-metrics.json") as f:
+            assert json.load(f)["failure_mode"] == "incomplete"
+        with open(output_path) as f:
+            assert '"failure_mode": "incomplete"' in f.read()
+
     def test_emits_from_env_when_no_artifact(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         summary_path = tmp_path / "summary.md"
