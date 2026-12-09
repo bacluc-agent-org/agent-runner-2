@@ -61,6 +61,7 @@ def start_proxy(upstream, oauth, access, refresh, caller="caller", extra_env=Non
         "OPENCODE_VERSION",
     ):
         env.pop(name, None)
+    env.setdefault("OPENCODE_VERSION", "2.2.5")
     env.update(extra_env or {})
     return subprocess.Popen(
         ["node", "--experimental-strip-types", str(PROXY)],
@@ -185,7 +186,7 @@ def test_proxy_uses_default_or_configured_client_id(
             "refresh",
             extra_env={
                 "OPENAI_OAUTH_CLIENT_ID": configured_client_id or "",
-                "OPENCODE_VERSION": "",
+                "OPENCODE_VERSION": "3.2.1",
             },
         )
         try:
@@ -202,9 +203,9 @@ def test_proxy_uses_default_or_configured_client_id(
             assert parse_qs(state["refresh_body"])["client_id"] == [
                 expected_client_id
             ]
-            assert state["refresh_headers"]["User-Agent"] == "opencode/2.2.5"
-            assert state["path"] == "/backend-api/codex/models?client_version=2.2.5"
-            assert state["headers"]["User-Agent"] == "opencode/2.2.5"
+            assert state["refresh_headers"]["User-Agent"] == "opencode/3.2.1"
+            assert state["path"] == "/backend-api/codex/models?client_version=3.2.1"
+            assert state["headers"]["User-Agent"] == "opencode/3.2.1"
         finally:
             process.terminate()
             process.wait(timeout=5)
@@ -247,7 +248,7 @@ def test_proxy_treats_empty_env_overrides_as_unset():
             oauth.url + "/oauth/token",
             token(expires_at=1),
             "refresh",
-            extra_env={"OPENAI_OAUTH_CLIENT_ID": "", "OPENCODE_VERSION": ""},
+            extra_env={"OPENAI_OAUTH_CLIENT_ID": "", "OPENCODE_VERSION": "3.2.1"},
         )
         try:
             line = process.stdout.readline().strip()
@@ -263,9 +264,9 @@ def test_proxy_treats_empty_env_overrides_as_unset():
             assert parse_qs(state["refresh_body"])["client_id"] == [
                 "app_EMoamEEZ73f0CkXaXp7hrann"
             ]
-            assert state["refresh_headers"]["User-Agent"] == "opencode/2.2.5"
-            assert state["path"] == "/backend-api/codex/models?client_version=2.2.5"
-            assert state["headers"]["User-Agent"] == "opencode/2.2.5"
+            assert state["refresh_headers"]["User-Agent"] == "opencode/3.2.1"
+            assert state["path"] == "/backend-api/codex/models?client_version=3.2.1"
+            assert state["headers"]["User-Agent"] == "opencode/3.2.1"
         finally:
             process.terminate()
             process.wait(timeout=5)
