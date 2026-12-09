@@ -121,6 +121,15 @@ output before dispatching.
   token without OpenCode, or fall back to a browser login.
 - `issue-selection-tail.txt` — the default selection instructions appended to
   the issue-selector prompt.
+- `health_check.py` — stdlib-only HTTP health-check server (see below).
+
+### Health check
+
+Run `python3 scripts/health_check.py [--host HOST] [--port PORT]`. The
+defaults are host `127.0.0.1` and port `8080`, with no authentication.
+`GET /health` returns `200` with `{"status":"ok"}`. Other paths return
+`404`. `POST`, `PUT`, `DELETE`, and `PATCH` return `405` with
+`Allow: GET`.
 
 ## GitHub CLI wrapper
 
