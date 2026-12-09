@@ -261,10 +261,13 @@ class CliWrapperTest(unittest.TestCase):
         tenth = "\n".join([f"line {index}" for index in range(1, 10)] + [heading])
         eleventh = "\n".join([f"line {index}" for index in range(1, 11)] + [heading])
         clean = "## Goal\nkeep the body\n"
+        bom = "\ufeff"
         directory = self.directory / "bodies"
         directory.mkdir()
         marker_file = directory / "marker.md"
         marker_file.write_text(report)
+        bom_heading_file = directory / "bom-heading.md"
+        bom_heading_file.write_text(bom + heading)
         report_json = directory / "report.json"
         report_json.write_text(json.dumps({"body": report}))
         clean_json = directory / "clean.json"
@@ -281,6 +284,8 @@ class CliWrapperTest(unittest.TestCase):
             ["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", "-"],
             ["issue", "edit", "1", "-R", "BacLuc/r", "-F-"],
             ["issue", "edit", "1", "-R", "BacLuc/r", "--body", heading],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body", bom + report],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", str(bom_heading_file)],
             ["issue", "edit", "1", "-R", "BacLuc/r", "--body", tenth],
             ["issue", "create", "-R", "BacLuc/r", "--title", "x", "--body-file", str(marker_file)],
             ["issue", "new", "-R", "BacLuc/r", "--body", report],
@@ -308,6 +313,7 @@ class CliWrapperTest(unittest.TestCase):
             ["api", "repos/BacLuc/r/issues/1/comments", "-XPOST", "-f", f"body=@{marker_file}"],
             ["issue", "comment", "1", "-R", "BacLuc/r", "--body-file", str(marker_file)],
             ["issue", "edit", "1", "-R", "BacLuc/r", "--body", clean],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body", bom + clean],
             ["issue", "edit", "1", "-R", "BacLuc/r", "--body",
              "mention `<!-- agent-progress -->` inline"],
             ["issue", "edit", "1", "-R", "BacLuc/r", "--add-label", "bug"],
