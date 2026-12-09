@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import time
 import types
@@ -2023,3 +2024,96 @@ class TestWorkflowOpenRouterSelection:
             text=True,
         )
         assert kept.returncode == 0, "opencode/big-pickle must be kept"
+
+
+ROOT = Path(__file__).parents[3]
+OPENCODE = ROOT / ".github/workflows/opencode.yml"
+KANBAN_MANAGER = ROOT / ".github/workflows/kanban-manager.yml"
+STANDING_MANAGER = ROOT / ".github/workflows/standing-issue-manager.yml"
+KANBAN_MANAGER_AGENT = ROOT / ".opencode/agent/kanban-manager.md"
+STANDING_MANAGER_AGENT = ROOT / ".opencode/agent/standing-issue-manager.md"
+AVAILABILITY_HANDOFF_CMD = 'gh workflow run opencode.yml -f available_models="$AVAILABLE_MODELS" -f cache_issue="$MODEL_AVAILABILITY_CACHE_ISSUE"'
+
+
+def _step(content, name):
+    start = content.index(f"- name: {name}")
+    end = content.find("\n      - name:", start)
+    return content[start:] if end == -1 else content[start:end]
+
+
+def _workflow_inputs(content, trigger):
+    block = re.search(
+        rf"^  {trigger}:\n(.*?)(?=^  \w|^permissions:|\Z)",
+        content,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert block, trigger
+    return {
+        match.group(1): match.group(2)
+        for match in re.finditer(
+            r"^      (\w+):\n(.*?)(?=^      \w+:|\Z)",
+            block.group(1),
+            re.MULTILINE | re.DOTALL,
+        )
+    }
+
+
+class TestManagerAvailabilityHandoff:
+    @pytest.mark.parametrize("trigger", ["workflow_dispatch", "workflow_call"])
+    def test_both_triggers_declare_optional_handoff_inputs(self, trigger):
+        inputs = _workflow_inputs(OPENCODE.read_text(), trigger)
+        if trigger == "workflow_dispatch":
+            assert len(inputs) <= 10
+        expected = {
+            "available_models": "description: Optional model-availability output from the caller",
+            "cache_issue": "description: Optional model-availability cache issue from the caller",
+        }
+        for name, description in expected.items():
+            body = inputs[name]
+            assert description in body
+            assert "required: false" in body
+            assert "type: string" in body
+            assert 'default: ""' in body
+
+    def test_complete_handoff_skips_probe(self):
+        check = _step(OPENCODE.read_text(), "Check model availability")
+        assert "if: inputs.available_models == '' || inputs.cache_issue == ''" in check
+        assert "uses: ./.github/actions/model-availability" in check
+
+    def test_fallbacks_at_every_consumption_site(self):
+        content = OPENCODE.read_text()
+        fallback = "AVAILABLE_MODELS: ${{ inputs.available_models || steps.model-availability.outputs.available-models }}"
+        assert fallback in _step(content, "Select model")
+        coordinator = _step(content, "Run coordinator")
+        assert fallback in coordinator
+        assert "MODEL_AVAILABILITY_CACHE_ISSUE: ${{ inputs.cache_issue || steps.model-availability.outputs.cache-issue || vars.MODEL_AVAILABILITY_CACHE_ISSUE }}" in coordinator
+        update = _step(content, "Update cache on coordinator failure")
+        assert "CACHE_ISSUE: ${{ inputs.cache_issue || steps.model-availability.outputs.cache-issue }}" in update
+        assert "(inputs.cache_issue || steps.model-availability.outputs.cache-issue) != ''" in update
+        assert "CACHE_ISSUE_INPUT: ${{ inputs.cache_issue }}" in update
+        before_edit = update[: update.index('gh issue edit "$CACHE_ISSUE"')]
+        assert "--json title" in before_edit
+        assert "model-discovery cache" in before_edit
+
+    @pytest.mark.parametrize(
+        ("workflow", "agent"),
+        [(KANBAN_MANAGER, "kanban-manager"), (STANDING_MANAGER, "standing-issue-manager")],
+    )
+    def test_manager_workflows_let_dispatch_inherit_availability(self, workflow, agent):
+        content = workflow.read_text()
+        for absent in (
+            "model-availability",
+            "setup-opencode",
+            "needs: availability",
+            "needs.availability.outputs",
+            "available_models:",
+            "cache_issue:",
+        ):
+            assert absent not in content
+        assert "uses: ./.github/workflows/opencode.yml" in content
+        assert f"agent: {agent}" in content
+        assert "secrets: inherit" in content
+
+    @pytest.mark.parametrize("agent_file", [KANBAN_MANAGER_AGENT, STANDING_MANAGER_AGENT])
+    def test_manager_agents_pass_determined_availability(self, agent_file):
+        assert f"`{AVAILABILITY_HANDOFF_CMD}`" in agent_file.read_text()
