@@ -93,7 +93,7 @@ def main() -> int:
         metrics = compute_metrics(steps, progress_delta, env_mode or "unknown", token_estimate_f)
 
     # Join: resolve mode + source AFTER both branches have produced metrics.
-    if artifact_mode is not None and env_mode in ("timeout", "error"):
+    if artifact_mode is not None and env_mode in ("timeout", "error", "incomplete"):
         metrics["failure_mode"] = env_mode
         source = "env"
     elif artifact_mode is None:

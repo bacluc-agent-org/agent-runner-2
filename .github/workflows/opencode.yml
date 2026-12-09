@@ -550,6 +550,7 @@ jobs:
           set -Eeuo pipefail
           rm -f "$RUNNER_TEMP/opencode-fatal.json"
           printf 'coordinator_started_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
           coordinator_session_title='coordinator-run'
           PROMPT=$(printf 'model: %s \n%s\n\n%s' "$MODEL" "$PROMPT" "$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")")
@@ -684,6 +685,58 @@ jobs:
           fi
           gh issue edit "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --body "$new_cache" || true
 
+      - name: Detect no-op coordinator output
+        id: no-op
+        if: always() && steps.select-model.outcome == 'success' && steps.fatal-guard.outputs.fatal-model == '' && steps.coordinator.outputs.coordinator_status == '0' && (inputs.agent || 'coordinator') == 'coordinator'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          MODEL: ${{ steps.select-model.outputs.model }}
+        run: |
+          set -uo pipefail
+          exit_code=2
+          if [[ -s "$RUNNER_TEMP/coordinator.out" ]]; then
+            exit_code=0
+            python3 "$RUNNER_TEMP/agent-runner/scripts/detect_coordinator_no_op.py" \
+              --transcript "$RUNNER_TEMP/coordinator.out" \
+              --output "$RUNNER_TEMP/no-op-verdict.txt" \
+              --model "$MODEL" || exit_code=$?
+          else
+            echo '::warning::no coordinator output to classify'
+          fi
+          verdict="$(tr -d '\r\n' < "$RUNNER_TEMP/no-op-verdict.txt" 2>/dev/null || true)"
+          case "$exit_code" in
+            0) [[ "$verdict" == DELIVERED ]] || verdict=UNPARSEABLE ;;
+            1) [[ "$verdict" == NO_OP ]] || verdict=UNPARSEABLE ;;
+            *) verdict=UNPARSEABLE ;;
+          esac
+          { echo "verdict=$verdict"; echo "exit_code=$exit_code"; } >> "$GITHUB_OUTPUT"
+
+      - name: Completion gate
+        id: completion-gate
+        if: always() && steps.select-model.outcome == 'success' && steps.fatal-guard.outputs.fatal-model == '' && steps.coordinator.outputs.coordinator_status == '0' && (inputs.agent || 'coordinator') == 'coordinator'
+        shell: bash
+        env:
+          VERDICT: ${{ steps.no-op.outputs.verdict }}
+          COORDINATOR_BASE_SHA: ${{ steps.coordinator.outputs.base_sha }}
+        run: |
+          set -Eeuo pipefail
+          changed=false
+          if [[ -n "$(git status --porcelain)" ]]; then changed=true; fi
+          if [[ -n "${COORDINATOR_BASE_SHA:-}" && "$(git rev-parse HEAD)" != "$COORDINATOR_BASE_SHA" ]]; then changed=true; fi
+          marker=false
+          if [[ -f "$RUNNER_TEMP/coordinator.out" ]] && tail -n 20 "$RUNNER_TEMP/coordinator.out" \
+            | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' | tr -d '\r' | grep -qxF 'AGENT_RESULT: NO_CODE_CHANGE'; then
+            marker=true
+          fi
+          printf 'verdict=%s changed_files=%s marker=%s\n' "${VERDICT:-unknown}" "$changed" "$marker"
+          if [[ "${VERDICT:-unknown}" == NO_OP && "$changed" != true && "$marker" != true ]]; then
+            echo "failure_mode=incomplete" >> "$GITHUB_OUTPUT"
+            printf '::error::coordinator produced no code change and no AGENT_RESULT: NO_CODE_CHANGE marker\n'
+            exit 1
+          fi
+
       - name: Dump debug output
         if: always()
         shell: bash
@@ -770,6 +823,7 @@ jobs:
           COMMENT_ID: ${{ steps.run-start-comment.outputs.comment_id }}
           COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
           COORDINATOR_STARTED_AT: ${{ steps.coordinator.outputs.coordinator_started_at }}
+          COMPLETION_FAILURE_MODE: ${{ steps.completion-gate.outputs.failure_mode }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
@@ -832,8 +886,12 @@ jobs:
           )
           result=$(python3 "$RUNNER_TEMP/agent-runner/scripts/reconcile_runner.py" \
             --status "$COORDINATOR_STATUS" --evidence "$evidence" --fallback-branch "$fallback_branch")
+          status="$(jq -r .status <<<"$result")"
+          if [[ -n "${COMPLETION_FAILURE_MODE:-}" ]]; then
+            status="$COMPLETION_FAILURE_MODE"
+          fi
           {
-            echo "status=$(jq -r .status <<<"$result")"
+            echo "status=$status"
             echo "branch=$(jq -r .branch <<<"$result")"
             echo "preserve=$(jq -r .preserve <<<"$result")"
           } >> "$GITHUB_OUTPUT"
@@ -924,7 +982,7 @@ jobs:
         env:
           LOOP_STEPS: "${{ steps.coordinator.outputs.steps || '0' }}"
           LOOP_PROGRESS_DELTA: "${{ steps.coordinator.outputs.progress_delta || '1' }}"
-          LOOP_FAILURE_MODE: "${{ steps.fatal-guard.outputs.failure_mode || steps.coordinator.outputs.failure_mode || 'unknown' }}"
+          LOOP_FAILURE_MODE: "${{ steps.fatal-guard.outputs.failure_mode || steps.completion-gate.outputs.failure_mode || steps.coordinator.outputs.failure_mode || 'unknown' }}"
           LOOP_TOKEN_ESTIMATE: "${{ steps.coordinator.outputs.token_estimate || '' }}"
         run: |
           set -Eeuo pipefail
@@ -947,6 +1005,7 @@ jobs:
           COORDINATOR_STATUS: ${{ steps.coordinator.outputs.coordinator_status || '1' }}
           RECONCILED_STATUS: ${{ steps.reconcile.outputs.status || 'genuine-failure' }}
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
+          COMPLETION_FAILURE_MODE: ${{ steps.completion-gate.outputs.failure_mode }}
           BRANCH: ${{ steps.push-work.outputs.branch_name }}
           PUSHED_REPOS: ${{ steps.push-work.outputs.pushed_repos }}
           PUSHED_SLUGS: ${{ steps.push-work.outputs.pushed_slugs }}
@@ -965,6 +1024,7 @@ jobs:
               completed-with-warning) STATUS="⚠️ completed-with-warning (preserved durable work)" ;;
               timeout) STATUS="⚠️ timeout (coordinator exit ${COORDINATOR_STATUS:-124})" ;;
               external-shutdown) STATUS="⚠️ external shutdown (coordinator exit ${COORDINATOR_STATUS:-143})" ;;
+              incomplete) STATUS="❌ incomplete (no-op output, no code change)" ;;
               *) STATUS="❌ failed (coordinator exit ${COORDINATOR_STATUS:-${COORDINATOR_OUTCOME:-unknown}})" ;;
             esac
           fi
@@ -1008,7 +1068,7 @@ jobs:
             --run-url "$RUN_URL" \
             --run-summary "$RUN_SUMMARY" \
             --result "$STATUS" \
-            --failure-reason "${FATAL_REASON:-}" \
+            --failure-reason "${FATAL_REASON:-${COMPLETION_FAILURE_MODE:-}}" \
             --pr-url "$PR_URL" \
             --mode finish \
             --github-output "$GITHUB_OUTPUT" \
