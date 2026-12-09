@@ -3,7 +3,7 @@ import os
 import subprocess
 import time
 import types
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -1637,9 +1637,18 @@ class TestDiscoveryTimeout:
 
 class TestMainDiscoveryTimeout:
     CACHE = {
-        "opencode/a-free": {"ok": True, "checked": "2026-12-06T00:00:00Z"},
-        "opencode/b-failed": {"ok": False, "checked": "2026-12-06T00:00:00Z"},
-        "opencode/c-stale": {"ok": True, "checked": "2020-01-01T00:00:00Z"},
+        "opencode/a-free": {
+            "ok": True,
+            "checked": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        },
+        "opencode/b-failed": {
+            "ok": False,
+            "checked": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        },
+        "opencode/c-stale": {
+            "ok": True,
+            "checked": (datetime.now(timezone.utc) - timedelta(days=100)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        },
         "malformed": "not-a-dict",
     }
 
