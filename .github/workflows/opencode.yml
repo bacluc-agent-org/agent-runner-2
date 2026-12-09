@@ -848,9 +848,10 @@ jobs:
           : "${stop_token:?stop-commands fence token generation failed}"
           printf '::stop-commands::%s\n' "$stop_token"
           timeout "${COORDINATOR_TIMEOUT}m" opencode run "${coordinator_standalone_args[@]}" --agent coordinator --model "$retry_model" --title "coordinator-run-retry" "$PROMPT_RETRY" 2>&1 | tee "$RUNNER_TEMP/coordinator-retry.out"
-          rc=${PIPESTATUS[0]}
-          coordinator_tee_status=${PIPESTATUS[1]:-0}
+          retry_statuses=("${PIPESTATUS[@]}")
           printf '::%s::\n' "$stop_token"
+          rc=${retry_statuses[0]}
+          coordinator_tee_status=${retry_statuses[1]}
           set -e
           if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then
             reason=$(jq -r '.reason' "$RUNNER_TEMP/opencode-fatal.json")
@@ -878,6 +879,7 @@ jobs:
           if ((rc != 0)); then
             exit "$rc"
           fi
+          if ((coordinator_tee_status != 0)); then exit "$coordinator_tee_status"; fi
           echo "failure_mode=completed" >> "$GITHUB_OUTPUT"
           exit "${coordinator_tee_status}"
 
@@ -1121,7 +1123,7 @@ jobs:
         env:
           LOOP_STEPS: "${{ steps.coordinator.outputs.steps || '0' }}"
           LOOP_PROGRESS_DELTA: "${{ steps.coordinator.outputs.progress_delta || '1' }}"
-          LOOP_FAILURE_MODE: "${{ steps.fatal-guard.outputs.failure_mode || steps.coordinator.outputs.failure_mode || 'unknown' }}"
+          LOOP_FAILURE_MODE: "${{ steps.retry-coordinator.outputs.failure_mode || steps.fatal-guard.outputs.failure_mode || steps.coordinator.outputs.failure_mode || 'unknown' }}"
           LOOP_TOKEN_ESTIMATE: "${{ steps.coordinator.outputs.token_estimate || '' }}"
         run: |
           set -Eeuo pipefail
@@ -1168,6 +1170,7 @@ jobs:
               *) STATUS="❌ failed (coordinator exit ${COORDINATOR_STATUS:-${COORDINATOR_OUTCOME:-unknown}})" ;;
             esac
           fi
+          REPORTED_FAILURE_REASON="${FATAL_REASON:-}"; if [[ "${RETRY_FAILURE_MODE:-}" == "completed" ]]; then REPORTED_FAILURE_REASON=""; fi
 
           # Check for an existing PR in the fixed target repository.
           PR_URL=""
@@ -1208,7 +1211,7 @@ jobs:
             --run-url "$RUN_URL" \
             --run-summary "$RUN_SUMMARY" \
             --result "$STATUS" \
-            --failure-reason "${FATAL_REASON:-}" \
+            --failure-reason "$REPORTED_FAILURE_REASON" \
             --pr-url "$PR_URL" \
             --mode finish \
             --github-output "$GITHUB_OUTPUT" \

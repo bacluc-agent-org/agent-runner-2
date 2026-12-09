@@ -78,8 +78,8 @@ def emit_metrics(
 
 
 def main() -> int:
-    # Read raw env once ("" treated as unset). Workflow-derived timeout/error
-    # outrank the agent-written artifact's failureMode: the workflow owns the
+    # Read raw env once ("" treated as unset). Workflow-derived timeout/error/
+    # completed outrank the agent-written artifact's failureMode: the workflow owns the
     # exit code; the agent does not.
     env_mode = os.environ.get("LOOP_FAILURE_MODE") or None
     metrics = load_artifact()
@@ -93,7 +93,7 @@ def main() -> int:
         metrics = compute_metrics(steps, progress_delta, env_mode or "unknown", token_estimate_f)
 
     # Join: resolve mode + source AFTER both branches have produced metrics.
-    if artifact_mode is not None and env_mode in ("timeout", "error"):
+    if artifact_mode is not None and env_mode in ("timeout", "error", "completed"):
         metrics["failure_mode"] = env_mode
         source = "env"
     elif artifact_mode is None:

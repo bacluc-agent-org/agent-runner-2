@@ -351,3 +351,32 @@ def test_human_feedback_is_requeried_against_pre_update_baseline():
     assert result.index('progress_baseline=') < result.index('--mode finish')
     assert result.index('--mode finish') < result.rindex('last_human_comment=$(gh issue view')
     assert '[[ "$last_human_comment" > "$progress_baseline" ]]' in result
+
+
+def test_retry_captures_pipeline_statuses_before_fence_and_guards_tee():
+    workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
+    retry = workflow.split('- name: Retry coordinator on balance fatal (single retry)', 1)[1].split('\n      - name:', 1)[0]
+    pipeline = retry.index('| tee "$RUNNER_TEMP/coordinator-retry.out"')
+    capture = retry.index('retry_statuses=("${PIPESTATUS[@]}")')
+    fence = retry.index("printf '::%s::\\n' \"$stop_token\"")
+    rc = retry.index('rc=${retry_statuses[0]}')
+    assert pipeline < capture < fence < rc
+    assert 'rc=${PIPESTATUS[0]}' not in retry
+    assert 'coordinator_tee_status=${retry_statuses[1]}' in retry
+    guard = retry.index('if ((coordinator_tee_status != 0)); then exit "$coordinator_tee_status"; fi')
+    assert guard < retry.index('echo "failure_mode=completed" >> "$GITHUB_OUTPUT"')
+
+
+def test_post_result_clears_failure_reason_when_retry_completed():
+    workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
+    result = workflow.split('- name: Post run-result comment', 1)[1]
+    gating = result.index('REPORTED_FAILURE_REASON="${FATAL_REASON:-}"')
+    assert gating < result.index('--failure-reason "$REPORTED_FAILURE_REASON"')
+    assert 'if [[ "${RETRY_FAILURE_MODE:-}" == "completed" ]]; then REPORTED_FAILURE_REASON=""; fi' in result
+    assert '--failure-reason "${FATAL_REASON:-}"' not in result
+
+
+def test_loop_metrics_prefers_retry_failure_mode():
+    workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
+    line = next(line for line in workflow.splitlines() if 'LOOP_FAILURE_MODE:' in line)
+    assert line.index('steps.retry-coordinator.outputs.failure_mode') < line.index('steps.fatal-guard.outputs.failure_mode')
