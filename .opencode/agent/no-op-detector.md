@@ -3,7 +3,11 @@ description: "Classifies a coordinator transcript as NO_OP or DELIVERED"
 mode: primary
 temperature: 0.1
 permission:
+  # opencode/*-free models reject agents with no read capability; bind read to a
+  # path that never exists so the classifier stays effectively tool-less
   "*": deny
+  read:
+    "/nonexistent/**": allow
 ---
 
 Classify the supplied coordinator transcript as `NO_OP` or `DELIVERED`.
