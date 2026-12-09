@@ -843,9 +843,15 @@ jobs:
           coordinator_standalone_args=(--standalone)
           unset OPENAI_ACCESS_TOKEN OPENAI_REFRESH_TOKEN OPENCODE_AUTH_CONTENT
           echo "Retrying coordinator with model $retry_model"
+          set +e
+          stop_token="$(openssl rand -hex 32)"
+          : "${stop_token:?stop-commands fence token generation failed}"
+          printf '::stop-commands::%s\n' "$stop_token"
           timeout "${COORDINATOR_TIMEOUT}m" opencode run "${coordinator_standalone_args[@]}" --agent coordinator --model "$retry_model" --title "coordinator-run-retry" "$PROMPT_RETRY" 2>&1 | tee "$RUNNER_TEMP/coordinator-retry.out"
           rc=${PIPESTATUS[0]}
           coordinator_tee_status=${PIPESTATUS[1]:-0}
+          printf '::%s::\n' "$stop_token"
+          set -e
           if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then
             reason=$(jq -r '.reason' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_model=$(jq -r '.model' "$RUNNER_TEMP/opencode-fatal.json")
@@ -872,6 +878,7 @@ jobs:
           if ((rc != 0)); then
             exit "$rc"
           fi
+          echo "failure_mode=completed" >> "$GITHUB_OUTPUT"
           exit "${coordinator_tee_status}"
 
       - name: Dump debug output
@@ -1137,6 +1144,7 @@ jobs:
           COORDINATOR_STATUS: ${{ steps.retry-coordinator.outputs.coordinator_status || steps.coordinator.outputs.coordinator_status || '1' }}
           RECONCILED_STATUS: ${{ steps.reconcile.outputs.status || 'genuine-failure' }}
           FATAL_REASON: ${{ steps.retry-coordinator.outputs.fatal-reason || steps.fatal-guard.outputs.fatal-reason }}
+          RETRY_FAILURE_MODE: ${{ steps.retry-coordinator.outputs.failure_mode || '' }}
           BRANCH: ${{ steps.push-work.outputs.branch_name }}
           PUSHED_REPOS: ${{ steps.push-work.outputs.pushed_repos }}
           PUSHED_SLUGS: ${{ steps.push-work.outputs.pushed_slugs }}
@@ -1147,8 +1155,10 @@ jobs:
           RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
           # Determine status
-          if [[ -n "${FATAL_REASON:-}" ]]; then
+          if [[ -n "${FATAL_REASON:-}" && "${RETRY_FAILURE_MODE:-}" != "completed" ]]; then
             STATUS="❌ fatal error: $FATAL_REASON"
+          elif [[ "${RETRY_FAILURE_MODE:-}" == "completed" ]]; then
+            STATUS="✅ completed"
           else
             case "${RECONCILED_STATUS:-genuine-failure}" in
               completed) STATUS="✅ completed" ;;
