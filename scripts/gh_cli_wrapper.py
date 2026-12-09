@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import os
 from pathlib import Path
 import re
@@ -18,6 +19,105 @@ def owned_repo(repo):
     if owner.lower() not in {"bacluc", "bacluc-agent", "bacluc-agent-org"} or name in {".", ".."}:
         deny("use an owned repository (BacLuc, bacluc-agent or bacluc-agent-org); "
              "for outsider repositories open the PR in the bacluc-agent fork")
+
+
+MARKER = "<!-- agent-progress -->"
+REPORT_HEADING = "### Management summary"
+
+
+def is_progress_report(text):
+    non_empty = 0
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        non_empty += 1
+        if stripped == MARKER or stripped.startswith("<!-- agent-progress:"):
+            return True
+        if non_empty <= 10 and stripped.startswith(REPORT_HEADING):
+            return True
+    return False
+
+
+_STDIN = None
+
+
+def stdin_bytes():
+    global _STDIN
+    if _STDIN is None:
+        _STDIN = sys.stdin.buffer.read()
+    return _STDIN
+
+
+def read_body_source(path):
+    try:
+        if path == "-":
+            return stdin_bytes().decode("utf-8")
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        deny(f"cannot read issue body from {path or '<empty path>'}")
+
+
+def deny_progress_body():
+    deny(
+        "issue bodies must not be overwritten with an agent progress report; "
+        "update the progress comment instead with "
+        "`gh api -X PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>` "
+        "and edit an issue body only when the task asks for it"
+    )
+
+
+def is_issue_body_route(method, parts):
+    if len(parts) < 4 or parts[0].lower() != "repos" or parts[3].lower() != "issues":
+        return False
+    if method in {"POST", "PATCH", "PUT"} and len(parts) == 4:
+        return True
+    if method in {"PATCH", "PUT"} and len(parts) == 5 and (
+        parts[4].isdigit() or parts[4] == "{number}"
+    ):
+        return True
+    return False
+
+
+def validate_issue_body(parsed):
+    for text in parsed.get("body", []):
+        if is_progress_report(text):
+            deny_progress_body()
+    for path in parsed.get("body-file", []):
+        if not path:
+            deny("cannot read issue body from an empty path")
+        if is_progress_report(read_body_source(path)):
+            deny_progress_body()
+
+
+def validate_api_issue_body(parsed):
+    for entry in parsed.get("raw-field", []) + parsed.get("field", []):
+        key, _, value = entry.partition("=")
+        if key != "body":
+            continue
+        if value.startswith("@"):
+            path = value[1:]
+            if not path:
+                deny("cannot read issue body from an empty path")
+            text = read_body_source(path)
+        else:
+            text = value
+        if is_progress_report(text):
+            deny_progress_body()
+    for path in parsed.get("input", []):
+        try:
+            payload = json.loads(read_body_source(path))
+        except json.JSONDecodeError:
+            deny("issue body payload must be valid JSON")
+        if not isinstance(payload, dict):
+            deny("issue body payload must be a JSON object")
+        body = payload.get("body")
+        if body is None:
+            continue
+        if not isinstance(body, str):
+            deny("issue body must be a JSON string")
+        if is_progress_report(body):
+            deny_progress_body()
 
 
 def options(args, values, switches):
@@ -249,6 +349,7 @@ def validate_issue(args):
         if positional or len(parsed.get("repo", [])) != 1:
             deny("issue creation requires exactly one explicit -R/--repo destination")
         owned_repo(parsed["repo"][0])
+        validate_issue_body(parsed)
         return
     if sub not in ISSUE_SPECS:
         deny(f"unsupported issue subcommand {sub}")
@@ -272,6 +373,8 @@ def validate_issue(args):
         return
     _, parsed = validate_target(prefix, args, f"issue {sub}", values, switches, "issues",
                                 minimum=1, maximum=None if sub == "edit" else 1)
+    if sub == "edit":
+        validate_issue_body(parsed)
     if sub == "develop":
         for repo in parsed.get("branch-repo", []):
             owned_repo(repo)
@@ -281,8 +384,8 @@ def validate_api(args):
     values = {key: key for key in ("--cache", "-q", "--jq", "-p", "--preview", "-t", "--template")}
     for name, flags in {
         "method": ("-X", "--method"), "host": ("--hostname",),
-        "body": ("-f", "--raw-field", "-F", "--field", "--input"),
-        "header": ("-H", "--header"),
+        "raw-field": ("-f", "--raw-field"), "field": ("-F", "--field"),
+        "input": ("--input",), "header": ("-H", "--header"),
     }.items():
         values.update(dict.fromkeys(flags, name))
     positional, parsed = options(args, values, {
@@ -298,7 +401,9 @@ def validate_api(args):
             "accept", "authorization", "content-type", "x-github-api-version", "user-agent",
         }:
             deny("unsupported API header; routing overrides are not allowed")
-    method = parsed.get("method", ["POST" if parsed.get("body") else "GET"])[0]
+    method = parsed.get("method", [
+        "POST" if any(parsed.get(key) for key in ("raw-field", "field", "input")) else "GET"
+    ])[0]
     if method not in {"GET", "HEAD", "OPTIONS", "POST", "PATCH", "PUT", "DELETE"}:
         deny("unsupported HTTP method")
     endpoint = positional[0]
@@ -336,6 +441,8 @@ def validate_api(args):
             if len(parts) < 3:
                 deny("REST mutations require an owned repos/OWNER/REPO endpoint")
             owned_repo("/".join(parts[1:3]))
+            if is_issue_body_route(method, parts):
+                validate_api_issue_body(parsed)
         else:
             deny("REST mutations require an owned repos/OWNER/REPO endpoint")
 
@@ -364,6 +471,8 @@ def main():
         validate_issue(args[1:])
     elif args[0] == "api":
         validate_api(args[1:])
+    if _STDIN is not None:
+        sys.exit(subprocess.run([backend, *args], input=_STDIN).returncode)
     os.execv(backend, [backend, *args])
 
 
