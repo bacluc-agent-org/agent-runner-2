@@ -2032,7 +2032,7 @@ KANBAN_MANAGER = ROOT / ".github/workflows/kanban-manager.yml"
 STANDING_MANAGER = ROOT / ".github/workflows/standing-issue-manager.yml"
 KANBAN_MANAGER_AGENT = ROOT / ".opencode/agent/kanban-manager.md"
 STANDING_MANAGER_AGENT = ROOT / ".opencode/agent/standing-issue-manager.md"
-AVAILABILITY_HANDOFF_CMD = 'gh workflow run opencode.yml -f available_models="$AVAILABLE_MODELS" -f cache_issue="$MODEL_AVAILABILITY_CACHE_ISSUE"'
+AVAILABILITY_HANDOFF_CMD = 'gh workflow run opencode.yml -R "$GITHUB_REPOSITORY" -f available_models="$AVAILABLE_MODELS" -f cache_issue="$MODEL_AVAILABILITY_CACHE_ISSUE"'
 
 
 def _step(content, name):
@@ -2094,6 +2094,16 @@ class TestManagerAvailabilityHandoff:
         before_edit = update[: update.index('gh issue edit "$CACHE_ISSUE"')]
         assert "--json title" in before_edit
         assert "model-discovery cache" in before_edit
+        guard_positions = [
+            before_edit.index(token)
+            for token in (
+                '[[ -n "$CACHE_ISSUE_INPUT" ]]',
+                "--json title",
+                '!= *"$CACHE_ISSUE_TITLE"*',
+                "exit 0",
+            )
+        ]
+        assert guard_positions == sorted(guard_positions)
 
     @pytest.mark.parametrize(
         ("workflow", "agent"),
