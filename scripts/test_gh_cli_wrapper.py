@@ -67,6 +67,19 @@ def verify_installed():
             assert result.returncode != 0, denied
             assert "gh cli wrapper:" in result.stderr, denied
             assert not log.exists(), denied
+        marker = Path(directory) / "report.md"
+        marker.write_text("<!-- agent-progress -->\n\n### Management summary\n")
+        denied = ["issue", "edit", "1", "-R", "bacluc-agent-org/r", "--body-file", str(marker)]
+        result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *denied],
+                                cwd=directory, env=env, input="", capture_output=True, text=True)
+        assert result.returncode != 0, result.stdout
+        assert "gh cli wrapper:" in result.stderr
+        assert not log.exists()
+        allowed = ["issue", "edit", "1", "-R", "bacluc-agent-org/r", "--body", "## Goal\nkeep"]
+        result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *allowed],
+                                cwd=directory, env=env, input="", capture_output=True, text=True)
+        assert result.returncode == 23, result.stderr
+        assert json.loads(result.stdout) == {"argv": allowed, "stdin": ""}
     print("Installed composite wrapper: forwarding and historical denial passed")
 
 
@@ -85,21 +98,22 @@ class CliWrapperTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.env["PATH"] = f"{(self.directory / 'path').read_text().strip()}:{self.env['PATH']}"
 
-    def call(self, argv, allowed=True, **env):
+    def call(self, argv, allowed=True, stdin="payload\n", **env):
         log = Path(self.env["TEST_LOG"])
         log.unlink(missing_ok=True)
         result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *argv],
-                                cwd="/tmp", env=dict(self.env, **env), input="payload\n",
+                                cwd="/tmp", env=dict(self.env, **env), input=stdin,
                                 capture_output=True, text=True)
         if allowed:
             self.assertEqual(result.returncode, int(env.get("TEST_STATUS", "0")), result.stderr)
-            self.assertEqual(json.loads(result.stdout), {"argv": argv, "stdin": "payload\n"})
+            self.assertEqual(json.loads(result.stdout), {"argv": argv, "stdin": stdin})
             self.assertEqual(result.stderr, "backend stderr\n")
             self.assertEqual(log.read_text().splitlines(), [json.dumps(argv)])
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("gh cli wrapper:", result.stderr)
             self.assertFalse(log.exists(), result.stdout)
+        return result
 
     def test_creation(self):
         self.call(["pr", "create", "-R", "ecamp/ecamp3", "--base", "devel", "--head",
@@ -240,6 +254,73 @@ class CliWrapperTest(unittest.TestCase):
             ["issue", "-RBacLuc/r", "comment", "1", "--body", "hi"],
         ):
             self.call(argv)
+
+    def test_progress_report_issue_body(self):
+        report = "<!-- agent-progress -->\n\n### Management summary\nrun report\n"
+        heading = "### Management summary\nrun report\n"
+        tenth = "\n".join([f"line {index}" for index in range(1, 10)] + [heading])
+        eleventh = "\n".join([f"line {index}" for index in range(1, 11)] + [heading])
+        clean = "## Goal\nkeep the body\n"
+        directory = self.directory / "bodies"
+        directory.mkdir()
+        marker_file = directory / "marker.md"
+        marker_file.write_text(report)
+        report_json = directory / "report.json"
+        report_json.write_text(json.dumps({"body": report}))
+        clean_json = directory / "clean.json"
+        clean_json.write_text(json.dumps({"body": clean}))
+        invalid_json = directory / "invalid.json"
+        invalid_json.write_text("{")
+        list_json = directory / "list.json"
+        list_json.write_text(json.dumps([report]))
+        number_json = directory / "number.json"
+        number_json.write_text(json.dumps({"body": 1}))
+        for argv in (
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body", report],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", str(marker_file)],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", "-"],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "-F-"],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body", heading],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body", tenth],
+            ["issue", "create", "-R", "BacLuc/r", "--title", "x", "--body-file", str(marker_file)],
+            ["issue", "new", "-R", "BacLuc/r", "--body", report],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body", "<!-- agent-progress: x -->"],
+            ["api", "repos/BacLuc/r/issues/1", "-XPATCH", "-F", f"body=@{marker_file}"],
+            ["api", "repos/BacLuc/r/issues/1", "-XPATCH", "-f", f"body=@{marker_file}"],
+            ["api", "repos/BacLuc/r/issues", "-f", f"body={report}"],
+            ["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", str(report_json)],
+            ["api", "repos/BacLuc/r/issues/1", "-XPATCH", "-F", "body=@-"],
+            ["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", str(invalid_json)],
+            ["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", str(list_json)],
+            ["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", str(number_json)],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", str(directory / "missing.md")],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", str(directory)],
+            ["api", "repos/BacLuc/r/issues/1", "-XPATCH", "-F", "body=@"],
+        ):
+            self.call(argv, False, stdin=report)
+        self.call(["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", "-"], False,
+                  stdin=report_json.read_text())
+        denied = self.call(["issue", "edit", "1", "-R", "BacLuc/r", "--body", report], False)
+        self.assertIn("repos/<owner>/<repo>/issues/comments/<id>", denied.stderr)
+        self.assertIn("only when the task asks", denied.stderr)
+        for argv in (
+            ["api", "-XPATCH", "repos/BacLuc/r/issues/comments/1", "-F", f"body=@{marker_file}"],
+            ["api", "repos/BacLuc/r/issues/1/comments", "-XPOST", "-f", f"body=@{marker_file}"],
+            ["issue", "comment", "1", "-R", "BacLuc/r", "--body-file", str(marker_file)],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body", clean],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body",
+             "mention `<!-- agent-progress -->` inline"],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--add-label", "bug"],
+            ["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", str(clean_json)],
+            ["api", "repos/BacLuc/r/issues/1", "-XGET"],
+            ["api", "repos/BacLuc/r/issues/1", "-XPATCH", "-F", "body=clean"],
+            ["issue", "edit", "1", "-R", "BacLuc/r", "--body", eleventh],
+        ):
+            self.call(argv)
+        self.call(["issue", "edit", "1", "-R", "BacLuc/r", "--body-file", "-"], stdin=clean,
+                  TEST_STATUS="17")
+        self.call(["api", "repos/BacLuc/r/issues/1", "-XPATCH", "--input", "-"],
+                  stdin=clean_json.read_text())
 
     def test_pr_mutations(self):
         for argv in (

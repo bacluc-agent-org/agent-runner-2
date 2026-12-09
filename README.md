@@ -144,6 +144,14 @@ The installer saves the real CLI's absolute path before changing PATH.
   or a canonical `github.com` issue URL targeting `BacLuc`, `bacluc-agent` or
   `bacluc-agent-org`; implicit destinations, multiple repositories and
   lookalike owners fail closed. `create`/`new` require exactly one `-R`/`--repo`.
+- Issue bodies must not carry an agent progress report. `gh issue edit`,
+  `create` and `new`, and mutating `gh api` calls on
+  `repos/OWNER/REPO/issues[/N]`, are denied when the body has a bare
+  `<!-- agent-progress -->` line, a line starting with `<!-- agent-progress:`,
+  or a `### Management summary` heading in the first 10 non-empty lines. Inline
+  code mentions and comment endpoints stay allowed; update the progress with
+  `gh api -X PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>`
+  and edit an issue body only when the task asks for it.
 - `gh pr` mutations — comment, edit, close, reopen, review, lock/unlock, ready
   and update-branch — require an explicit `-R`/`--repo` or a canonical
   `github.com` pull request URL targeting the same owners. `gh pr create`/`new`
