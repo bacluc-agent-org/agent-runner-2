@@ -7,7 +7,11 @@ const tokenUrl =
   process.env.OPENAI_OAUTH_TOKEN_URL ?? "https://auth.openai.com/oauth/token";
 const clientId =
   process.env.OPENAI_OAUTH_CLIENT_ID || "app_EMoamEEZ73f0CkXaXp7hrann";
-const version = process.env.OPENCODE_VERSION || "2.2.5";
+const version = process.env.OPENCODE_VERSION;
+if (!version)
+  throw new Error(
+    "OPENCODE_VERSION is required; setup-opencode exports it from the installed CLI",
+  );
 const callerKey =
   process.env.OPENAI_PROXY_CALLER_KEY ??
   process.env.OPENAI_OAUTH_CALLER_KEY ??
