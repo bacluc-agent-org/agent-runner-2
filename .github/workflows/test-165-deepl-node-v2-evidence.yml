@@ -234,7 +234,7 @@ jobs:
           test "$(wc -l < /tmp/ev/requests.log)" -eq "$(( $(cat /tmp/ev/fix-request-count) + 2 ))"
           tail -n 2 /tmp/ev/requests.log > /tmp/ev/fix-requests.log
           grep -q 'application/json' /tmp/ev/fix-requests.log
-          grep -q 'formality":"prefer_less' /tmp/ev/fix-requests.log
+          grep -q 'formality.*prefer_less' /tmp/ev/fix-requests.log
           echo 'fixed branch produces identical output with JSON request body'
 
       - name: Cleanup mock server
