@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import textwrap
 import time
 import types
 from datetime import datetime, timezone
@@ -1579,6 +1580,7 @@ class TestDiscoveryTimeout:
 
     def test_timeout_returns_empty_and_sets_flag_without_other_discovery(self, monkeypatch, capsys):
         calls = []
+        sleeps = []
 
         def fake_run(args, *a, **kw):
             calls.append(args)
@@ -1589,14 +1591,43 @@ class TestDiscoveryTimeout:
 
         monkeypatch.setattr(model_availability, "run_opencode", fake_run)
         monkeypatch.setattr(model_availability.urllib.request, "urlopen", unexpected_urlopen)
+        monkeypatch.setattr(model_availability.time, "sleep", sleeps.append)
 
         assert model_availability.discover_models() == ([], {})
         assert model_availability.DISCOVERY_TIMED_OUT is True
-        assert calls == [["opencode", "models", "--standalone"]]
+        assert calls == [["opencode", "models", "--standalone"]] * 2
+        assert sleeps == [model_availability.DISCOVERY_RETRY_DELAY_SECONDS]
         assert (
-            "warning: opencode models timed out after 120s; model discovery unavailable"
+            "warning: opencode models timed out after 120s twice; model discovery unavailable"
             in capsys.readouterr().err.splitlines()
         )
+
+    def test_timeout_then_success_retries_once(self, monkeypatch, capsys):
+        model_calls = []
+        sleeps = []
+
+        def fake_run(args, *a, **kw):
+            if args == ["opencode", "models", "--standalone"]:
+                model_calls.append(args)
+                if len(model_calls) == 1:
+                    raise subprocess.TimeoutExpired(args, model_availability.DISCOVERY_TIMEOUT_SECONDS)
+                return types.SimpleNamespace(stdout="opencode/a-free\n", stderr="")
+            if args == ["opencode", "debug", "config", "--standalone"]:
+                kw["stdout"].write(json.dumps(CONFIG))
+                return types.SimpleNamespace(stdout="")
+            raise AssertionError(f"unexpected args: {args}")
+
+        monkeypatch.setattr(model_availability, "run_opencode", fake_run)
+        monkeypatch.setattr(model_availability, "fetch_model_ids", lambda *a, **kw: [])
+        monkeypatch.setattr(model_availability.time, "sleep", sleeps.append)
+
+        models, _ = model_availability.discover_models()
+
+        assert models == ["opencode/a-free"]
+        assert len(model_calls) == 2
+        assert sleeps == [model_availability.DISCOVERY_RETRY_DELAY_SECONDS]
+        assert model_availability.DISCOVERY_TIMED_OUT is False
+        assert "twice" not in capsys.readouterr().err
 
     def test_empty_output_success_returns_empty_without_timeout_flag(self, monkeypatch, capsys):
         def fake_run(args, *a, **kw):
@@ -1625,13 +1656,20 @@ class TestDiscoveryTimeout:
         assert model_availability.DISCOVERY_TIMED_OUT is False
 
     def test_non_timeout_subprocess_error_propagates_with_flag_clear(self, monkeypatch):
+        calls = []
+        sleeps = []
+
         def fake_run(args, *a, **kw):
+            calls.append(args)
             raise subprocess.CalledProcessError(1, args)
 
         monkeypatch.setattr(model_availability, "run_opencode", fake_run)
+        monkeypatch.setattr(model_availability.time, "sleep", sleeps.append)
 
         with pytest.raises(subprocess.CalledProcessError):
             model_availability.discover_models()
+        assert calls == [["opencode", "models", "--standalone"]]
+        assert sleeps == []
         assert model_availability.DISCOVERY_TIMED_OUT is False
 
 
@@ -1686,7 +1724,8 @@ class TestMainDiscoveryTimeout:
         assert model_availability.main() == 0
         assert read_cache_calls == ["49"]
         expected_available = ["opencode/a-free"]
-        assert outputs == [("49", self.CACHE, expected_available)]
+        assert outputs[0][:4] == ("49", self.CACHE, expected_available, "discovery_timeout")
+        assert outputs[0][4] == "model discovery timed out after 120s; 1 cached models available"
         out = capsys.readouterr().out
         assert "Available models:" in out
         assert "opencode/a-free" in out
@@ -1705,10 +1744,79 @@ class TestMainDiscoveryTimeout:
         )
 
         assert model_availability.main() == 0
-        assert outputs == [("49", {}, [])]
+        assert outputs[0][:4] == ("49", {}, [], "discovery_timeout")
+        assert "no cached models available" in outputs[0][4]
         out = capsys.readouterr().out
         assert "Available models:" in out
         assert "(none)" in out
+
+    def test_timeout_with_only_deny_listed_cache_reports_deny_list_exhausted(self, monkeypatch):
+        checked = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cache = {"opencode/nemotron-3-ultra-free": {"ok": True, "checked": checked}}
+        outputs = []
+        monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: "49")
+        monkeypatch.setattr(model_availability, "read_cache", lambda issue: cache)
+        monkeypatch.setattr(model_availability, "discover_models", self._timed_out_discovery)
+        monkeypatch.setattr(
+            model_availability,
+            "write_outputs",
+            lambda *args: outputs.append(args),
+        )
+
+        assert model_availability.main() == 0
+        assert outputs[0][:4] == ("49", cache, list(cache), "deny_list_exhausted")
+        assert "discovery timed out; using cached models" in outputs[0][4]
+
+    def test_no_candidates_reports_empty_discovery(self, monkeypatch):
+        outputs = []
+        monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: None)
+        monkeypatch.setattr(model_availability, "discover_models", lambda: ([], {}))
+        monkeypatch.setattr(model_availability, "build_candidates", lambda *args: [])
+        monkeypatch.setattr(model_availability, "select_pending", lambda *args: ([], 0))
+        monkeypatch.setattr(
+            model_availability,
+            "write_outputs",
+            lambda *args: outputs.append(args),
+        )
+
+        assert model_availability.main() == 0
+        assert outputs[0][3:] == ("empty_discovery", "no candidates after whitelist/provider filtering")
+
+    def test_all_probes_failed_reports_all_probes_failed(self, monkeypatch):
+        outputs = []
+        monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: None)
+        monkeypatch.setattr(model_availability, "discover_models", lambda: (["opencode/a-free"], {}))
+        monkeypatch.setattr(model_availability, "build_candidates", lambda *args: ["opencode/a-free"])
+        monkeypatch.setattr(model_availability, "select_pending", lambda *args: (["opencode/a-free"], 0))
+        monkeypatch.setattr(
+            model_availability, "probe_candidates", lambda *args: {"opencode/a-free": False}
+        )
+        monkeypatch.setattr(
+            model_availability,
+            "write_outputs",
+            lambda *args: outputs.append(args),
+        )
+
+        assert model_availability.main() == 0
+        assert outputs[0][3:] == ("all_probes_failed", "1 probes ran but none succeeded")
+
+    def test_successful_probe_reports_ok(self, monkeypatch):
+        outputs = []
+        monkeypatch.setattr(model_availability, "resolve_cache_issue", lambda: None)
+        monkeypatch.setattr(model_availability, "discover_models", lambda: (["opencode/a-free"], {}))
+        monkeypatch.setattr(model_availability, "build_candidates", lambda *args: ["opencode/a-free"])
+        monkeypatch.setattr(model_availability, "select_pending", lambda *args: (["opencode/a-free"], 0))
+        monkeypatch.setattr(
+            model_availability, "probe_candidates", lambda *args: {"opencode/a-free": True}
+        )
+        monkeypatch.setattr(
+            model_availability,
+            "write_outputs",
+            lambda *args: outputs.append(args),
+        )
+
+        assert model_availability.main() == 0
+        assert outputs[0][3:] == ("ok", "1 models available")
 
     def test_writes_cached_models_to_github_output(self, monkeypatch, tmp_path):
         github_output = tmp_path / "github-output"
@@ -1726,6 +1834,116 @@ class TestMainDiscoveryTimeout:
             "\nMODELS_EOF", 1
         )[0]
         assert available_block == "opencode/a-free"
+        assert "availability-status=discovery_timeout" in output
+        assert "availability-message=model discovery timed out after 120s; 1 cached models available" in output
+
+
+class TestAvailabilityStatus:
+    DENIED = "opencode/nemotron-3-ultra-free"
+    ALLOWED = "opencode/big-pickle"
+
+    def test_ok(self):
+        assert model_availability.availability_status([self.ALLOWED], [], {}) == (
+            "ok",
+            "1 models available",
+        )
+
+    def test_partial_deny_is_still_ok(self):
+        assert model_availability.availability_status([self.DENIED, self.ALLOWED], [], {}) == (
+            "ok",
+            "2 models available",
+        )
+
+    def test_deny_list_exhausted(self):
+        assert model_availability.availability_status([self.DENIED], [], {}) == (
+            "deny_list_exhausted",
+            "all 1 available models are deny-listed",
+        )
+
+    def test_deny_list_exhausted_with_timeout_note(self, monkeypatch):
+        monkeypatch.setattr(model_availability, "DISCOVERY_TIMED_OUT", True)
+        assert model_availability.availability_status([self.DENIED], [], {}) == (
+            "deny_list_exhausted",
+            "all 1 available models are deny-listed (discovery timed out; using cached models)",
+        )
+
+    def test_discovery_timeout_with_cached_models(self, monkeypatch):
+        monkeypatch.setattr(model_availability, "DISCOVERY_TIMED_OUT", True)
+        assert model_availability.availability_status([self.ALLOWED], [], {}) == (
+            "discovery_timeout",
+            "model discovery timed out after 120s; 1 cached models available",
+        )
+
+    def test_discovery_timeout_without_cached_models(self, monkeypatch):
+        monkeypatch.setattr(model_availability, "DISCOVERY_TIMED_OUT", True)
+        assert model_availability.availability_status([], [], {}) == (
+            "discovery_timeout",
+            "model discovery timed out after 120s; no cached models available",
+        )
+
+    def test_empty_discovery(self):
+        assert model_availability.availability_status([], [], {}) == (
+            "empty_discovery",
+            "no candidates after whitelist/provider filtering",
+        )
+
+    def test_all_probes_failed_from_results(self):
+        assert model_availability.availability_status(
+            [], ["a", "b"], {"a": False, "b": False}
+        ) == ("all_probes_failed", "2 probes ran but none succeeded")
+
+    def test_all_probes_failed_from_cached_failures(self):
+        assert model_availability.availability_status([], ["a", "b"], {}) == (
+            "all_probes_failed",
+            "2 candidates are already cached as failed",
+        )
+
+    def test_missing_deny_list_reports_no_deny_diagnostics(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(model_availability, "DENY_LIST_PATH", tmp_path / "missing.txt")
+        assert model_availability.deny_patterns() == []
+        status, _ = model_availability.availability_status([self.DENIED], [], {})
+        assert status == "ok"
+
+    def test_comments_and_blank_lines_are_skipped(self, monkeypatch, tmp_path):
+        deny_list = tmp_path / "deny-list.txt"
+        deny_list.write_text("# comment\n\n  \n/weak-model\n")
+        monkeypatch.setattr(model_availability, "DENY_LIST_PATH", deny_list)
+        assert model_availability.deny_patterns() == ["/weak-model"]
+
+    def test_deny_patterns_match_grep(self):
+        patterns = model_availability.deny_patterns()
+        joined = "|".join(patterns)
+        for model in ("opencode/nemotron-3-ultra-free", "openrouter/thinkingmachines/inkling:free"):
+            assert model_availability.is_denied(model, patterns)
+            grep = subprocess.run(
+                ["grep", "-Eq", joined], input=model, capture_output=True, text=True
+            )
+            assert grep.returncode == 0
+        assert not model_availability.is_denied(self.ALLOWED, patterns)
+        grep = subprocess.run(
+            ["grep", "-Eq", joined], input=self.ALLOWED, capture_output=True, text=True
+        )
+        assert grep.returncode == 1
+
+
+class TestWriteOutputs:
+    def test_reports_availability_on_stdout_and_stderr(self, monkeypatch, capsys):
+        monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+
+        model_availability.write_outputs("49", {}, ["opencode/a-free"], "ok", "1 models available")
+
+        captured = capsys.readouterr()
+        assert "availability-status=ok" in captured.out
+        assert "availability-message=1 models available" in captured.out
+        assert "model availability: ok: 1 models available" in captured.err
+
+
+class TestActionOutputs:
+    def test_declares_availability_outputs(self):
+        action = Path(__file__).with_name("action.yml").read_text()
+        for name in ("availability-status", "availability-message"):
+            assert f"  {name}:\n" in action
+            assert f"value: ${{{{ steps.check.outputs.{name} }}}}" in action
 
 
 class TestRefineIssuesExitCode:
@@ -1863,10 +2081,14 @@ class TestWorkflowOpenRouterSelection:
         assert "last resort (known-weak free)" in content
 
     def test_last_resort_filters_deny_list_before_free_fallback(self):
+        give_up_anchors = {
+            ".github/workflows/opencode.yml": "No coordinator fallback model is available",
+            ".github/workflows/refine-issues.yml": "No refinement model is available",
+        }
         for path in self.WORKFLOWS:
             content = Path(path).read_text()
             mapfile = content.index("mapfile -t free_models")
-            give_up = content.rindex("not dispatching.' >&2")
+            give_up = content.index(give_up_anchors[path])
             if path.endswith("opencode.yml"):
                 filtered = content.index('filtered_models="$(grep -Ev "$deny_re" "$available_models_file")"')
                 assert 'if ((grep_status > 1)); then' in content[filtered:give_up]
@@ -1890,6 +2112,19 @@ class TestWorkflowOpenRouterSelection:
             assert mapfile < filtered < give_up
             assert 'head -n1 "$available_models_file"' not in content
             assert "last resort (deny-listed)" not in content
+        opencode = Path(".github/workflows/opencode.yml").read_text()
+        assert "No coordinator fallback model is available; not dispatching.' >&2" not in opencode
+
+    def test_opencode_select_model_env_carries_availability_outputs(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        assert (
+            "AVAILABILITY_STATUS: ${{ steps.model-availability.outputs.availability-status }}"
+            in content
+        )
+        assert (
+            "AVAILABILITY_MESSAGE: ${{ steps.model-availability.outputs.availability-message }}"
+            in content
+        )
 
     def test_grep_error_fails_closed(self, tmp_path):
         available = tmp_path / "available-models.txt"
@@ -2023,3 +2258,77 @@ class TestWorkflowOpenRouterSelection:
             text=True,
         )
         assert kept.returncode == 0, "opencode/big-pickle must be kept"
+
+
+class TestSelectModelFailureDiagnostic:
+    WORKFLOW = Path(__file__).parents[3] / ".github/workflows/opencode.yml"
+    START = 'if [[ -z "$fallback_model" && -z "${requested:-}" ]]; then'
+
+    @classmethod
+    def _block(cls):
+        content = cls.WORKFLOW.read_text()
+        start = content.index(cls.START)
+        end_marker = 'printf \'::%s::\\n\' "$stop_token"'
+        end = content.index(end_marker, start)
+        end = content.index("\n", end) + 1
+        return textwrap.dedent(content[start:end])
+
+    @classmethod
+    def _run(cls, tmp_path, available, deny_re, status, message="availability detail"):
+        available_models_file = tmp_path / "available-models.txt"
+        available_models_file.write_text(available)
+        script = (
+            "fallback_model=''\n"
+            "requested=''\n"
+            "model_source=''\n"
+            "stop_token='test-token'\n"
+            f"deny_re={deny_re!r}\n"
+            f"available_models_file={available_models_file.as_posix()!r}\n"
+            f"{cls._block()}\n"
+            "printf 'DISPATCHED\\n'\n"
+        )
+        return subprocess.run(
+            ["bash", "-Eeuo", "pipefail", "-c", script],
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "AVAILABILITY_STATUS": status,
+                "AVAILABILITY_MESSAGE": message,
+            },
+        )
+
+    @pytest.mark.parametrize(
+        ("available", "deny_re", "status", "expected_status", "next_fragment"),
+        [
+            ("", "^$", "discovery_timeout", "discovery_timeout", "retry"),
+            (
+                "opencode/nemotron-3-ultra-free\n",
+                "/nemotron-",
+                "discovery_timeout",
+                "deny_list_exhausted",
+                "scripts/model-deny-list.txt",
+            ),
+            ("", "^$", "all_probes_failed", "all_probes_failed", "probe"),
+            ("", "^$", "", "empty_discovery", "cache"),
+        ],
+    )
+    def test_failure_prints_cause_and_next_step(
+        self, tmp_path, available, deny_re, status, expected_status, next_fragment
+    ):
+        result = self._run(tmp_path, available, deny_re, status)
+
+        assert result.returncode == 1
+        assert "DISPATCHED" not in result.stdout
+        assert "Model availability detail: availability detail" in result.stderr
+        assert f"(cause: {expected_status})" in result.stderr
+        assert "Next: " in result.stderr
+        assert next_fragment in result.stderr
+        assert "No coordinator fallback model is available; not dispatching." not in result.stderr
+
+    def test_allowed_model_dispatches(self, tmp_path):
+        result = self._run(tmp_path, "opencode/big-pickle\n", "^$", "ok")
+
+        assert result.returncode == 0
+        assert "Using fallback model: opencode/big-pickle" in result.stderr
+        assert "DISPATCHED" in result.stdout

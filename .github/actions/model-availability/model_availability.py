@@ -38,7 +38,10 @@ PROBE_BUDGET = 30
 PROBE_PROMPT = "Respond with exactly OK."
 CACHE_ISSUE_TITLE = "model-discovery cache"
 DISCOVERY_TIMEOUT_SECONDS = 120
+DISCOVERY_RETRY_DELAY_SECONDS = 5
 DISCOVERY_TIMED_OUT = False
+# Repo root from .github/actions/model-availability; diagnostics only, never used to filter output
+DENY_LIST_PATH = Path(__file__).resolve().parents[3] / "scripts" / "model-deny-list.txt"
 GITHUB_ISSUE_BODY_LIMIT = 65536
 OPENAI_CODEX_MODELS_URL = "https://chatgpt.com/backend-api/codex/models?client_version=2.2.5"
 
@@ -164,6 +167,20 @@ def write_cache(cache_issue: str, cache: dict) -> None:
 
 def is_whitelisted(model_id: str, patterns: list[str]) -> bool:
     return any(re.search(pattern, model_id, re.IGNORECASE) for pattern in patterns)
+
+
+def deny_patterns() -> list[str]:
+    try:
+        lines = DENY_LIST_PATH.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [line for line in lines if not re.match(r"^\s*(?:#|$)", line)]
+
+
+def is_denied(model: str, patterns: list[str] | None = None) -> bool:
+    if patterns is None:
+        patterns = deny_patterns()
+    return any(re.search(pattern, model) for pattern in patterns)
 
 
 def parse_whitelisted_models(opencode_models_output: str) -> list[str]:
@@ -415,7 +432,9 @@ def discover_models() -> tuple[list[str], dict[str, list[str]]]:
     """whitelisted_models from `opencode models`; provider_models: {provider: model_ids} per provider."""
     global DISCOVERY_TIMED_OUT
     DISCOVERY_TIMED_OUT = False
-    for attempt in range(5):
+    plugin_attempt = 0
+    timeouts = 0
+    while True:
         try:
             result = run_opencode(
                 ["opencode", "models", "--standalone"],
@@ -427,19 +446,28 @@ def discover_models() -> tuple[list[str], dict[str, list[str]]]:
             )
             break
         except subprocess.CalledProcessError as e:
-            if "Location plugins did not finish activating" not in (e.stderr or "") or attempt == 4:
+            if "Location plugins did not finish activating" not in (e.stderr or "") or plugin_attempt == 4:
                 print(f"ERROR: {e}\n{e.stderr or ''}", file=sys.stderr)
                 raise
-            time.sleep(2**attempt)
+            time.sleep(2**plugin_attempt)
+            plugin_attempt += 1
         except subprocess.TimeoutExpired:
+            timeouts += 1
+            if timeouts == 1:
+                print(
+                    f"warning: opencode models timed out after {DISCOVERY_TIMEOUT_SECONDS}s; "
+                    f"retrying once in {DISCOVERY_RETRY_DELAY_SECONDS}s",
+                    file=sys.stderr,
+                )
+                time.sleep(DISCOVERY_RETRY_DELAY_SECONDS)
+                continue
             DISCOVERY_TIMED_OUT = True
             print(
-                f"warning: opencode models timed out after {DISCOVERY_TIMEOUT_SECONDS}s; model discovery unavailable",
+                f"warning: opencode models timed out after {DISCOVERY_TIMEOUT_SECONDS}s twice; "
+                "model discovery unavailable",
                 file=sys.stderr,
             )
             return [], {}
-        else:
-            break
     log_dir = os.path.join(
         os.environ.get("RUNNER_TEMP") or tempfile.gettempdir(), "model-probes"
     )
@@ -649,7 +677,40 @@ def available_models(
     return list(dict.fromkeys(available))
 
 
-def write_outputs(cache_issue: str | None, cache: dict, available: list[str]) -> None:
+def availability_status(
+    available: list[str], candidates: list[str], results: dict[str, bool]
+) -> tuple[str, str]:
+    if available:
+        patterns = deny_patterns()
+        if all(is_denied(model, patterns) for model in available):
+            suffix = " (discovery timed out; using cached models)" if DISCOVERY_TIMED_OUT else ""
+            return (
+                "deny_list_exhausted",
+                f"all {len(available)} available models are deny-listed{suffix}",
+            )
+    if DISCOVERY_TIMED_OUT:
+        if available:
+            return (
+                "discovery_timeout",
+                f"model discovery timed out after {DISCOVERY_TIMEOUT_SECONDS}s; "
+                f"{len(available)} cached models available",
+            )
+        return (
+            "discovery_timeout",
+            f"model discovery timed out after {DISCOVERY_TIMEOUT_SECONDS}s; no cached models available",
+        )
+    if available:
+        return "ok", f"{len(available)} models available"
+    if not candidates:
+        return "empty_discovery", "no candidates after whitelist/provider filtering"
+    if results:
+        return "all_probes_failed", f"{len(results)} probes ran but none succeeded"
+    return "all_probes_failed", f"{len(candidates)} candidates are already cached as failed"
+
+
+def write_outputs(
+    cache_issue: str | None, cache: dict, available: list[str], status: str, message: str
+) -> None:
     lines = [
         f"cache-issue={cache_issue or ''}",
         "cache-json<<CACHE_EOF",
@@ -658,6 +719,8 @@ def write_outputs(cache_issue: str | None, cache: dict, available: list[str]) ->
         "available-models<<MODELS_EOF",
         *available,
         "MODELS_EOF",
+        f"availability-status={status}",
+        f"availability-message={message}",
         "",
     ]
     output = "\n".join(lines)
@@ -667,6 +730,7 @@ def write_outputs(cache_issue: str | None, cache: dict, available: list[str]) ->
             handle.write(output)
     else:
         print(output, end="")
+    print(f"model availability: {status}: {message}", file=sys.stderr)
 
 
 def main() -> int:
@@ -698,7 +762,8 @@ def main() -> int:
             for model, entry in cache.items()
             if isinstance(entry, dict) and entry.get("ok") is True and is_cache_fresh(entry, now)
         ]
-        write_outputs(cache_issue, cache, available)
+        status, message = availability_status(available, [], {})
+        write_outputs(cache_issue, cache, available, status, message)
         print("Available models:")
         print("\n".join(available) if available else "(none)")
         return 0
@@ -726,7 +791,8 @@ def main() -> int:
     if cache_issue is not None:
         write_cache(cache_issue, cache)
     available = available_models(cache, whitelisted_models, provider_models, now)
-    write_outputs(cache_issue, cache, available)
+    status, message = availability_status(available, candidates, results)
+    write_outputs(cache_issue, cache, available, status, message)
     print("Available models:")
     print("\n".join(available) if available else "(none)")
     return 0

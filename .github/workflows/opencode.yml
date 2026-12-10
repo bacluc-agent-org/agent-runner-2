@@ -207,6 +207,8 @@ jobs:
           MODEL_TEXT: ${{ inputs.model }}
           MODEL_CHOICE: ${{ inputs.model_choice }}
           AVAILABLE_MODELS: ${{ steps.model-availability.outputs.available-models }}
+          AVAILABILITY_STATUS: ${{ steps.model-availability.outputs.availability-status }}
+          AVAILABILITY_MESSAGE: ${{ steps.model-availability.outputs.availability-message }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           BACLUC_AGENT_GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           DISCOVERY_TIMEOUT: ${{ inputs.discovery_timeout_minutes || 5 }}
@@ -292,7 +294,20 @@ jobs:
             fallback_model="${filtered_models%%$'\n'*}"
             model_source='fallback: last resort (deny-list filtered)'
             if [[ -z "$fallback_model" ]]; then
-              printf '%s\n' 'No coordinator fallback model is available; not dispatching.' >&2
+              if grep -q '[^[:space:]]' "$available_models_file"; then
+                availability_status='deny_list_exhausted'
+              else
+                availability_status="${AVAILABILITY_STATUS:-empty_discovery}"
+              fi
+              case "$availability_status" in
+                discovery_timeout) availability_next='retry the run once discovery recovers' ;;
+                deny_list_exhausted) availability_next='inspect scripts/model-deny-list.txt and the cached available models' ;;
+                *) availability_next='inspect the Dump model probe debug output and the model-discovery cache issue' ;;
+              esac
+              if [[ -n "${AVAILABILITY_MESSAGE:-}" ]]; then
+                printf 'Model availability detail: %s\n' "$AVAILABILITY_MESSAGE" >&2
+              fi
+              printf 'ERROR: No coordinator fallback model is available (cause: %s); not dispatching. Next: %s.\n' "$availability_status" "$availability_next" >&2
               exit 1
             fi
             printf '%s\n' "Using fallback model: $fallback_model" >&2
