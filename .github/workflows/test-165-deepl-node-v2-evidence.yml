@@ -195,7 +195,7 @@ jobs:
           set -euo pipefail
           test "$(cat /tmp/ev/head-exit)" = "1"
           grep -q 'TypeError: deepl.Translator is not a constructor' /tmp/ev/head.log
-          sha256sum --check /tmp/ev/head-before.sha
+          (cd /tmp/ev/head && sha256sum --check /tmp/ev/head-before.sha)
           test "$(wc -l < /tmp/ev/requests.log)" = "$(cat /tmp/ev/head-request-count)"
           echo 'renovate head broken as expected'
 
