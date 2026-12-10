@@ -39,8 +39,8 @@ jobs:
           JSON
           cat > /tmp/ev/locales/de.json <<'JSON'
           {
-            "title": "Hallo",
-            "nested": {"greeting": "Guten Morgen", "icon": "sonne"}
+            "title": "",
+            "nested": {"greeting": "", "icon": "sonne"}
           }
           JSON
           cat > /tmp/ev/mock-deepl.js <<'JS'
