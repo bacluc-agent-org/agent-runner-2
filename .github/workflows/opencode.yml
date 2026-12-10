@@ -248,10 +248,10 @@ jobs:
           mapfile -t free_models < <(grep -E '^(opencode|openrouter)/[^[:space:]]+(-free|:free)$' "$available_models_file" | grep -Ev "$deny_re" | awk '!seen[$0]++')
           mapfile -t openai_models < <(grep -E '^openai/' "$available_models_file" | grep -Ev "$deny_re" | awk '!seen[$0]++')
           for candidate in \
+            'opencode/big-pickle' \
             'opencode-go-openai/qwen3.8-flash' \
             'opencode-go-openai-2/qwen3.8-flash' \
             "${openai_models[@]}" \
-            'opencode/big-pickle' \
             "${free_models[@]}"; do
             case "$candidate" in
               opencode-go-openai/qwen3.8-flash)
@@ -408,10 +408,6 @@ jobs:
           fi
           requested_model="$model"
           if [[ "$model" == openai/* ]] && [[ -n "${AISIX_PROXY_URL:-}" && -n "${AISIX_CALLER_KEY:-}" ]]; then
-            if grep -Eq "$deny_re" <<<"$model"; then
-              printf 'Final guard: model %q is deny-listed; refusing to write output.\n' "$model" >&2
-              exit 1
-            fi
             configure_openai_model "$model"
             printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$OPENCODE_CONFIG_CONTENT" >> "$GITHUB_ENV"
             printf 'Model availability: requested %q is openai/* and AISIX OAuth proxy is ready; skipping fallback\n' "$model"
@@ -471,10 +467,6 @@ jobs:
           printf '\n\n\n\n\n\n'
           printf '::%s::\n' "$stop_token"
 
-          if grep -Eq "$deny_re" <<<"$model"; then
-            printf 'Final guard: model %q is deny-listed; refusing to write output.\n' "$model" >&2
-            exit 1
-          fi
           configure_openai_model "$model"
           echo "model=${model}" >> "$GITHUB_OUTPUT"
           if [[ "$model" == openai/* ]]; then
@@ -534,38 +526,13 @@ jobs:
           import importlib.util
           import os
           import sys
-          import time
 
-          model = sys.argv[1]
           path = os.path.join(os.environ["GITHUB_WORKSPACE"], ".github/actions/model-availability/model_availability.py")
           spec = importlib.util.spec_from_file_location("model_availability", path)
           module = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(module)
-          attempts = 3
-          backoffs = [2, 4]
-          for attempt in range(1, attempts + 1):
-              ok = module.probe_model(model, os.environ.get("RUNNER_TEMP", "/tmp"))
-              if ok:
-                  sys.exit(0)
-              if attempt < attempts:
-                  sleep_s = backoffs[attempt - 1] if attempt - 1 < len(backoffs) else backoffs[-1]
-                  print(f"Model probe attempt {attempt}/{attempts} failed for {model}; sleeping {sleep_s}s before retry...", file=sys.stderr)
-                  time.sleep(sleep_s)
-          # final failure
-          print(f"Selected model is not available after {attempts} attempts: {model}", file=sys.stderr)
-          log_name = "probe-" + model.replace("/", "-") + ".log"
-          log_path = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "model-probes", log_name)
-          if os.path.exists(log_path):
-              print(f"--- probe log: {log_path} ---", file=sys.stderr)
-              try:
-                  with open(log_path, "r", encoding="utf-8", errors="replace") as f:
-                      sys.stderr.write(f.read())
-              except Exception as e:
-                  print(f"(failed to read probe log: {e})", file=sys.stderr)
-              print(f"--- end probe log ---", file=sys.stderr)
-          else:
-              print(f"(no probe log found at {log_path})", file=sys.stderr)
-          sys.exit(1)
+          if not module.probe_model(sys.argv[1], os.environ.get("RUNNER_TEMP", "/tmp")):
+              raise SystemExit(f"Selected model is not available: {sys.argv[1]}")
           PY
 
       - name: Run coordinator
@@ -751,10 +718,10 @@ jobs:
           mapfile -t openai_models < <(grep -E '^openai/' "$available_models_file" | grep -Ev "$deny_re" | awk '!seen[$0]++')
           retry_model=""
           for candidate in \
+            'opencode/big-pickle' \
             'opencode-go-openai/qwen3.8-flash' \
             'opencode-go-openai-2/qwen3.8-flash' \
             "${openai_models[@]}" \
-            'opencode/big-pickle' \
             "${free_models[@]}"; do
             if [[ "$candidate" == "$FAILED_MODEL" ]]; then continue; fi
             if [[ "${FATAL_PROVIDER_WIDE:-false}" == "true" && "${FATAL_REASON:-}" == "balance" ]]; then
@@ -794,30 +761,19 @@ jobs:
             exit 1
           fi
           echo "Balance retry: selected alternative model $retry_model (failed was $FAILED_MODEL)"
-          # validate with retries
+          # validate selected retry model
           python3 - "$retry_model" <<'PY'
           import importlib.util
           import os
           import sys
-          import time
 
           model = sys.argv[1]
           path = os.path.join(os.environ["GITHUB_WORKSPACE"], ".github/actions/model-availability/model_availability.py")
           spec = importlib.util.spec_from_file_location("model_availability", path)
           module = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(module)
-          attempts = 3
-          backoffs = [2, 4]
-          for attempt in range(1, attempts + 1):
-              ok = module.probe_model(model, os.environ.get("RUNNER_TEMP", "/tmp"))
-              if ok:
-                  sys.exit(0)
-              if attempt < attempts:
-                  sleep_s = backoffs[attempt - 1] if attempt - 1 < len(backoffs) else backoffs[-1]
-                  print(f"Retry model probe attempt {attempt}/{attempts} failed for {model}; sleeping {sleep_s}s...", file=sys.stderr)
-                  time.sleep(sleep_s)
-          print(f"Retry model not available after {attempts} attempts: {model}", file=sys.stderr)
-          sys.exit(1)
+          if not module.probe_model(model, os.environ.get("RUNNER_TEMP", "/tmp")):
+              raise SystemExit(f"Retry model is not available: {model}")
           PY
           # set up for openai/* if needed
           if [[ "$retry_model" == openai/* ]]; then

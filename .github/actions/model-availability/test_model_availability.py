@@ -1924,7 +1924,7 @@ class TestWorkflowOpenRouterSelection:
         validation = content.index("- name: Validate selected model")
         coordinator = content.index("- name: Run coordinator")
         assert validation < coordinator
-        assert "probe_model(" in content[validation:coordinator]
+        assert "probe_model(sys.argv[1]" in content[validation:coordinator]
 
     def test_explicit_unavailable_model_does_not_fallback(self):
         content = Path(".github/workflows/opencode.yml").read_text()
