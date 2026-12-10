@@ -1,0 +1,244 @@
+name: Test deepl-node v2 evidence
+
+on:
+  push:
+    branches:
+      - test-165-deepl-node-v2-evidence
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deepl-node-v2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out ecamp3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ecamp/ecamp3
+          ref: devel
+          path: ecamp3
+          fetch-depth: 0
+
+      - name: Set up node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: ecamp3/.nvmrc
+
+      - name: Prepare fixtures, mock server and deepl-node shim
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ev/locales
+          cat > /tmp/ev/locales/en.json <<'JSON'
+          {
+            "title": "Hello",
+            "nested": {"greeting": "Good morning", "icon": "sun"}
+          }
+          JSON
+          cat > /tmp/ev/locales/de.json <<'JSON'
+          {
+            "title": "Hallo",
+            "nested": {"greeting": "Guten Morgen", "icon": "sonne"}
+          }
+          JSON
+          cat > /tmp/ev/mock-deepl.js <<'JS'
+          const http = require('http')
+          const fs = require('fs')
+
+          const port = Number(process.env.MOCK_PORT || 8899)
+          const logPath = process.env.MOCK_LOG || '/tmp/ev/requests.log'
+
+          const server = http.createServer((req, res) => {
+            let body = ''
+            req.on('data', (chunk) => (body += chunk))
+            req.on('end', () => {
+              fs.appendFileSync(
+                logPath,
+                JSON.stringify({
+                  method: req.method,
+                  url: req.url,
+                  contentType: req.headers['content-type'],
+                  body,
+                }) + '\n'
+              )
+              if (req.method !== 'POST' || !req.url.startsWith('/v2/translate')) {
+                res.writeHead(404, { 'content-type': 'application/json' })
+                return res.end(JSON.stringify({ message: 'not found' }))
+              }
+              const params = new URLSearchParams(body)
+              const texts = params.getAll('text')
+              const payload = texts.length ? texts : JSON.parse(body).text
+              const list = Array.isArray(payload) ? payload : [payload]
+              res.writeHead(200, { 'content-type': 'application/json' })
+              res.end(
+                JSON.stringify({
+                  translations: list.map((t) => ({
+                    detected_source_language: 'EN',
+                    text: `[mock] ${t}`,
+                  })),
+                })
+              )
+            })
+          })
+
+          server.listen(port, '127.0.0.1', () =>
+            console.log(`mock deepl listening on http://127.0.0.1:${port}`)
+          )
+          JS
+          cat > /tmp/ev/mock-inject.js <<'JS'
+          const Module = require('module')
+
+          const serverUrl = process.env.MOCK_DEEPL_URL
+          if (!serverUrl) throw new Error('MOCK_DEEPL_URL is required')
+          const wrappers = new WeakMap()
+
+          const load = Module._load
+          Module._load = function (request) {
+            const exports = load.apply(this, arguments)
+            if (request !== 'deepl-node' || !exports || typeof exports !== 'object') return exports
+            if (!wrappers.has(exports)) {
+              const cache = new Map()
+              wrappers.set(
+                exports,
+                new Proxy(exports, {
+                  get(target, prop) {
+                    const Base = target[prop]
+                    if ((prop === 'Translator' || prop === 'DeepLClient') && typeof Base === 'function') {
+                      if (!cache.has(prop)) {
+                        cache.set(
+                          prop,
+                          class extends Base {
+                            constructor(key) {
+                              super(key, { serverUrl, maxRetries: 0, minTimeout: 0 })
+                            }
+                          }
+                        )
+                      }
+                      return cache.get(prop)
+                    }
+                    return Base
+                  },
+                })
+              )
+            }
+            return wrappers.get(exports)
+          }
+          JS
+          nohup node /tmp/ev/mock-deepl.js > /tmp/ev/mock.log 2>&1 &
+          for _ in $(seq 1 50); do
+            if grep -q listening /tmp/ev/mock.log; then break; fi
+            sleep 0.2
+          done
+          grep -q listening /tmp/ev/mock.log
+          node --version
+
+      - name: "1. v1.29.0 baseline: npm ci + run deepl.js"
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ev/baseline
+          git -C ecamp3 archive HEAD translation | tar -x -C /tmp/ev/baseline
+          cp /tmp/ev/locales/*.json /tmp/ev/baseline/
+          cd /tmp/ev/baseline/translation
+          npm ci --no-audit --no-fund
+          node -e "if (require('deepl-node/package.json').version !== '1.29.0') process.exit(1)"
+          cd /tmp/ev/baseline
+          NODE_OPTIONS="--require /tmp/ev/mock-inject.js" MOCK_DEEPL_URL=http://127.0.0.1:8899 node translation/deepl.js en.json de.json | tee /tmp/ev/baseline.log
+          cp de.json /tmp/ev/baseline-output.json
+
+      - name: "2. Assert v1 output and form-encoded request"
+        run: |
+          set -euo pipefail
+          grep -qx 'done' /tmp/ev/baseline.log
+          node -e "
+            const assert = require('assert')
+            const out = require('/tmp/ev/baseline-output.json')
+            assert.deepStrictEqual(out, {
+              nested: { greeting: '[mock] Good morning', icon: 'sonne' },
+              title: '[mock] Hello',
+            })
+          "
+          test "$(wc -l < /tmp/ev/requests.log)" -eq 2
+          grep -q 'application/x-www-form-urlencoded' /tmp/ev/requests.log
+          grep -q 'formality=prefer_less' /tmp/ev/requests.log
+          echo 'v1 baseline ok'
+
+      - name: "3. Renovate head 98fa1b2: npm ci"
+        run: |
+          set -euo pipefail
+          git -C ecamp3 fetch origin 98fa1b258512dd6d52d3df40cf4174e22c8aa79b
+          test "$(git -C ecamp3 rev-parse FETCH_HEAD)" = "98fa1b258512dd6d52d3df40cf4174e22c8aa79b"
+          mkdir -p /tmp/ev/head
+          git -C ecamp3 archive FETCH_HEAD translation | tar -x -C /tmp/ev/head
+          cp /tmp/ev/locales/*.json /tmp/ev/head/
+          cd /tmp/ev/head/translation
+          npm ci --no-audit --no-fund
+          node -e "if (require('deepl-node/package.json').version !== '2.0.0') process.exit(1)"
+
+      - name: "4. Run deepl.js at Renovate head (expect TypeError)"
+        run: |
+          set -euo pipefail
+          cd /tmp/ev/head
+          cp /tmp/ev/locales/de.json de.json
+          wc -l < /tmp/ev/requests.log > /tmp/ev/head-request-count
+          sha256sum de.json > /tmp/ev/head-before.sha
+          set +e
+          NODE_OPTIONS="--require /tmp/ev/mock-inject.js" MOCK_DEEPL_URL=http://127.0.0.1:8899 node translation/deepl.js en.json de.json > /tmp/ev/head.log 2>&1
+          echo "$?" > /tmp/ev/head-exit
+          set -e
+          cat /tmp/ev/head.log
+          exit 0
+
+      - name: "5. Assert broken: exit 1, TypeError, target untouched, no request"
+        run: |
+          set -euo pipefail
+          test "$(cat /tmp/ev/head-exit)" = "1"
+          grep -q 'TypeError: deepl.Translator is not a constructor' /tmp/ev/head.log
+          sha256sum --check /tmp/ev/head-before.sha
+          test "$(wc -l < /tmp/ev/requests.log)" = "$(cat /tmp/ev/head-request-count)"
+          echo 'renovate head broken as expected'
+
+      - name: "6. Fix branch: fetch + npm ci"
+        run: |
+          set -euo pipefail
+          git -C ecamp3 fetch https://github.com/bacluc-agent/ecamp3.git fix-165-deepl-node-v2
+          fix_sha="$(git -C ecamp3 rev-parse FETCH_HEAD)"
+          echo "fix branch sha: $fix_sha"
+          test "$(git -C ecamp3 merge-base HEAD FETCH_HEAD)" = "$(git -C ecamp3 rev-parse HEAD)"
+          test "$(git -C ecamp3 diff --name-only HEAD FETCH_HEAD | tr '\n' ' ')" = "translation/deepl.js translation/package-lock.json translation/package.json "
+          mkdir -p /tmp/ev/fix
+          git -C ecamp3 archive FETCH_HEAD translation | tar -x -C /tmp/ev/fix
+          cp /tmp/ev/locales/*.json /tmp/ev/fix/
+          grep -q '"deepl-node": "2.0.0"' /tmp/ev/fix/translation/package.json
+          grep -q 'new deepl.DeepLClient' /tmp/ev/fix/translation/deepl.js
+          if grep -q 'new deepl.Translator' /tmp/ev/fix/translation/deepl.js; then exit 1; fi
+          cd /tmp/ev/fix/translation
+          npm ci --no-audit --no-fund
+          node -e "if (require('deepl-node/package.json').version !== '2.0.0') process.exit(1)"
+
+      - name: "7. Run fixed deepl.js (expect exit 0)"
+        run: |
+          set -euo pipefail
+          cd /tmp/ev/fix
+          cp /tmp/ev/locales/de.json de.json
+          wc -l < /tmp/ev/requests.log > /tmp/ev/fix-request-count
+          NODE_OPTIONS="--require /tmp/ev/mock-inject.js" MOCK_DEEPL_URL=http://127.0.0.1:8899 node translation/deepl.js en.json de.json | tee /tmp/ev/fix.log
+          cp de.json /tmp/ev/fix-output.json
+
+      - name: "8. Assert fixed: identical JSON and JSON body with formality"
+        run: |
+          set -euo pipefail
+          grep -qx 'done' /tmp/ev/fix.log
+          diff /tmp/ev/baseline-output.json /tmp/ev/fix-output.json
+          test "$(wc -l < /tmp/ev/requests.log)" -eq "$(( $(cat /tmp/ev/fix-request-count) + 2 ))"
+          tail -n 2 /tmp/ev/requests.log > /tmp/ev/fix-requests.log
+          grep -q 'application/json' /tmp/ev/fix-requests.log
+          grep -q 'formality":"prefer_less' /tmp/ev/fix-requests.log
+          echo 'fixed branch produces identical output with JSON request body'
+
+      - name: Cleanup mock server
+        if: always()
+        run: |
+          pkill -f /tmp/ev/mock-deepl.js || true
+          rm -rf /tmp/ev
