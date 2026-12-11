@@ -53,6 +53,9 @@ Renovate must be able to update all dependencies.
 For that we use a regex pattern where we have the renovate instructions in a comment above, and all versions
 are assigned to an env variable, and have a renovate comment on top.
 
+Agents must NEVER manually change Renovate-managed digests or versions, including `@sha256:` image digests and
+pinned version values; leave those updates to Renovate.
+
 ```json
 {
   "customType": "regex",

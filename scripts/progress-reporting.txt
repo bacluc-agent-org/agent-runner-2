@@ -8,3 +8,5 @@ Pass these rules verbatim into every subagent prompt.
 Pull request body: a description of the change that opens with the absolute link to the issue, then Management summary, then Verification evidence, then the same five-column Action runs table. For issues whose body contains "Never close this issue" (standing issues), link them with the plain absolute URL and never use GitHub closing keywords (Fixes/Closes/Resolves), because merging such a PR auto-closes the standing issue; if a standing issue is found closed during work, reopen it.
 
 Generated Markdown report, evidence, and analysis files must not be created in the repository. For target-issue runs, put reports and evidence in the single issue progress comment; for no-target runs, put results in run output. Genuine tracked documentation changes remain allowed when they are actually requested.
+
+NEVER manually change Renovate-managed digests or versions, including `@sha256:` image digests and pinned version values; check the file history and leave those updates to Renovate.
