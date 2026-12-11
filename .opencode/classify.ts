@@ -4,7 +4,7 @@ import type { Event, ProviderAuthError } from "@opencode-ai/sdk";
 export type AnyEvent = Event | { type: string; properties?: any; data?: any };
 
 export type FatalReason =
-  "auth" | "balance" | "model_unavailable" | "retry_limit";
+  "auth" | "balance" | "model_unavailable" | "retry_limit" | "transport";
 
 export interface FatalHit {
   fatal: true;
@@ -18,10 +18,15 @@ const BALANCE_RE =
   /insufficient (balance|credit)|out of (balance|credit)|quota|billing|usage limit|available balance/;
 const MODEL_UNAVAILABLE_RE =
   /model .*not (found|available|exist)|no such model|no endpoints found/;
+const TRANSPORT_RE =
+  /transport:\s*(econnreset|econnrefused|etimedout|eai_again|epipe)|socket connection was closed unexpectedly/i;
 
-function matchMessage(text: string): "balance" | "model_unavailable" | null {
+function matchMessage(
+  text: string,
+): "balance" | "model_unavailable" | "transport" | null {
   if (BALANCE_RE.test(text)) return "balance";
   if (MODEL_UNAVAILABLE_RE.test(text)) return "model_unavailable";
+  if (TRANSPORT_RE.test(text)) return "transport";
   return null;
 }
 
