@@ -214,21 +214,20 @@ jobs:
               stop_token="$(openssl rand -hex 32)"
               : "${stop_token:?stop-commands fence token generation failed}"
               printf '::stop-commands::%s\n' "$stop_token"
-              timeout 8m opencode run "${standalone_args[@]}" --agent issue-refiner --model "$selection_model" --title "issue-refiner" \
-                "$(< "$prompt")" | tee "$out"
-              statuses=("${PIPESTATUS[@]}")
+              python3 scripts/transport_retry.py \
+                --output "$out" \
+                --model "$selection_model" \
+                --stage refine \
+                --timeout 8m \
+                --backoff-seconds 10 \
+                -- opencode run "${standalone_args[@]}" --agent issue-refiner --model "$selection_model" --title "issue-refiner" \
+                "$(< "$prompt")"
+              opencode_status=$?
               printf '::%s::\n' "$stop_token"
-              opencode_status=${statuses[0]}
-              tee_status=${statuses[1]}
               validation_out="$(python3 scripts/validate_refined_issue.py --file "$out" 2>&1)"
               validation_status=$?
               set -e
 
-              if (( tee_status != 0 )); then
-                printf 'Tee failed for issue #%s (tee=%s); skipping.\n' "$number" "$tee_status" >&2
-                (( failed++ )) || true
-                break
-              fi
               if (( opencode_status != 0 )); then
                 printf 'Refinement failed for issue #%s (opencode=%s); skipping.\n' "$number" "$opencode_status" >&2
                 (( failed++ )) || true

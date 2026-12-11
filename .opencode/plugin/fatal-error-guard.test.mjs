@@ -85,6 +85,25 @@ test("model not found message → model_unavailable", () => {
   assert.equal(hit?.reason, "model_unavailable");
 });
 
+test("transport ECONNRESET message → transport", () => {
+  const hit = classifyEvent(
+    {
+      type: "session.error",
+      properties: {
+        error: {
+          name: "UnknownError",
+          data: {
+            message:
+              "Transport: ECONNRESET: The socket connection was closed unexpectedly",
+          },
+        },
+      },
+    },
+    {},
+  );
+  assert.equal(hit?.reason, "transport");
+});
+
 test("retry attempt:5 → retry_limit", () => {
   const hit = classifyEvent(
     {
@@ -290,6 +309,25 @@ test("v2 classify: session.execution.failed message-based → balance", () => {
     {},
   );
   assert.equal(hit?.reason, "balance");
+});
+
+test("v2 classify: session.execution.failed transport → transport", () => {
+  const hit = classifyEvent(
+    {
+      type: "session.execution.failed",
+      data: {
+        error: {
+          name: "UnknownError",
+          data: {
+            message:
+              "Transport: ECONNRESET: The socket connection was closed unexpectedly",
+          },
+        },
+      },
+    },
+    {},
+  );
+  assert.equal(hit?.reason, "transport");
 });
 
 test("v2 classify: session.execution.failed fallback reason → model_unavailable", () => {

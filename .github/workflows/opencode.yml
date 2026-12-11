@@ -624,11 +624,16 @@ jobs:
             exit 1
           fi
           set +e
-          timeout "${COORDINATOR_TIMEOUT}m" opencode run "${coordinator_standalone_args[@]}" --agent coordinator --model "$MODEL" --title "$coordinator_session_title" "$PROMPT" 2>&1 | tee "$RUNNER_TEMP/coordinator.out"
-          coordinator_statuses=("${PIPESTATUS[@]}")
+          python3 "$RUNNER_TEMP/agent-runner/scripts/transport_retry.py" \
+            --output "$RUNNER_TEMP/coordinator.out" \
+            --marker "$RUNNER_TEMP/opencode-fatal.json" \
+            --model "$MODEL" \
+            --stage coordinator \
+            --timeout "${COORDINATOR_TIMEOUT}m" \
+            -- opencode run "${coordinator_standalone_args[@]}" --agent coordinator --model "$MODEL" --title "$coordinator_session_title" "$PROMPT"
+          coordinator_status=$?
           printf '::%s::\n' "$stop_token"
-          coordinator_status=${coordinator_statuses[0]}
-          coordinator_tee_status=${coordinator_statuses[1]}
+          coordinator_tee_status=0
           set -e
           printf 'Coordinator statuses: opencode=%s tee=%s\n' "$coordinator_status" "$coordinator_tee_status"
           echo "coordinator_status=${coordinator_status}" >> "$GITHUB_OUTPUT"
@@ -673,6 +678,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
+          if [[ "$FATAL_REASON" == "transport" ]]; then
+            printf '%s\n' 'Transport reset is not model-specific; leaving the model cache unchanged.'
+            exit 0
+          fi
           cache_json=$(gh issue view "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --json body --jq '.body' 2>/dev/null || echo '{}')
           checked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           if [[ "$FATAL_PROVIDER_WIDE" == true && ( "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ) ]]; then
