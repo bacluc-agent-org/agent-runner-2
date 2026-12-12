@@ -1636,16 +1636,15 @@ class TestDiscoveryTimeout:
 
 
 class TestMainDiscoveryTimeout:
-    @property
-    def CACHE(self) -> dict:
-        now = datetime.now(timezone.utc)
-        stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-        return {
-            "opencode/a-free": {"ok": True, "checked": stamp},
-            "opencode/b-failed": {"ok": False, "checked": stamp},
-            "opencode/c-stale": {"ok": True, "checked": "2020-01-01T00:00:00Z"},
-            "malformed": "not-a-dict",
-        }
+    # Freshness is compared against the real clock (24h/1h TTLs), so the
+    # cached timestamps must be computed relative to now, never hardcoded.
+    _fresh = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    CACHE = {
+        "opencode/a-free": {"ok": True, "checked": _fresh},
+        "opencode/b-failed": {"ok": False, "checked": _fresh},
+        "opencode/c-stale": {"ok": True, "checked": "2020-01-01T00:00:00Z"},
+        "malformed": "not-a-dict",
+    }
 
     @staticmethod
     def _timed_out_discovery():
