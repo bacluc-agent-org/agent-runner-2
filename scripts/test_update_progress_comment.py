@@ -196,6 +196,50 @@ class TestFinish:
         ]
         assert "comment_id=333" in output.read_text()
 
+    def test_interruption_metadata_is_upserted_without_duplicate_rows(self, fake_gh):
+        existing = _comment(333, _body_with_rows(
+            f"| {RUN_URL} | model | branch `topic` | pending |  |",
+            f"| {RUN_URL} | model | branch `topic` | pending |  |",
+        ))
+        gh = fake_gh([existing])
+        args = _argv(
+            "--run-summary", "branch `topic`", "--result", "⚠️ interrupted",
+            "--classification", "runner-loss", "--original-run-url", OLD_URL, "--mode", "finish",
+        )
+
+        assert upc.main(args) == 0
+        assert upc.main(args) == 0
+
+        rows = _rows(gh.written[-1])
+        assert len(rows) == 1
+        assert _cells(rows[0])[4] == f"classification=runner-loss; original run={OLD_URL}"
+        assert rows[0].count("|") == 6
+
+    def test_recovery_context_reads_latest_interrupted_row_and_prs(self):
+        body = _body_with_rows(
+            f"| {OLD_URL} | model | branch `old-topic`; commit `abc1234` | ⚠️ interrupted | classification=signal-143; original run={OLD_URL}; repository=owner/repo; issue=287; branch=old-topic; commit=abc1234; pushed-repositories=owner/repo,bacluc-agent/paratest |",
+            f"| {RUN_URL} | model | branch `new-topic` | ✅ success |  |",
+        ).replace("<!-- agent-progress: the workflow replaces this line with the pull request(s) of this run, one per line; otherwise write \"none - this run pushed no pull request\". -->", PR_URL)
+
+        assert upc.recovery_context(body, RUN_URL) == {
+            "classification": "signal-143",
+            "original_run_url": OLD_URL,
+            "repository": "owner/repo",
+            "issue": "287",
+            "branch": "old-topic",
+            "commit": "abc1234",
+            "repositories": ["bacluc-agent/paratest", "owner/repo"],
+            "pull_requests": [PR_URL],
+        }
+
+    def test_completed_latest_run_prevents_recovering_an_older_interruption(self):
+        body = _body_with_rows(
+            f"| {OLD_URL} | model | branch `old-topic` | ⚠️ interrupted | classification=signal-143; original run={OLD_URL} |",
+            f"| {RUN_URL} | model | branch `finished` | ✅ completed | classification=success; original run={RUN_URL} |",
+        )
+
+        assert upc.recovery_context(body) == {}
+
     def test_sets_open_pr_section_for_every_pr(self, fake_gh):
         gh = fake_gh([_comment(333, upc.TEMPLATE.read_text(encoding="utf-8"))])
 
@@ -267,7 +311,8 @@ class TestEnsure:
         assert upc.main(_argv("--mode", "finish", "--result", "completed")) == 0
 
         assert [call[:4] for call in gh.mutating_calls] == [
-            ("api", "-X", "PATCH", f"repos/{REPO}/issues/comments/333")
+            ("api", "-X", "PATCH", f"repos/{REPO}/issues/comments/333"),
+            ("api", "-X", "PATCH", f"repos/{REPO}/issues/comments/333"),
         ]
         assert len(_rows(mine["body"])) == 1
 
@@ -287,9 +332,10 @@ class TestEnsure:
 
         assert upc.main(_argv("--mode", "ensure", "--github-output", str(output))) == 0
 
-        assert gh.written == []
+        assert len(gh.written) == 1
         assert len(gh.list_calls) == 1
         assert output.read_text() == f"comment_id=333\ncomment_url={mine['html_url']}\n"
+        assert len(_rows(gh.written[0])) == 1
 
     def test_creates_from_template_when_no_marker_comment(self, fake_gh, tmp_path):
         gh = fake_gh([_comment(999, "unrelated", login="someone-else")])
