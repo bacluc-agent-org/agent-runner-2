@@ -537,6 +537,7 @@ jobs:
 
       - name: Run coordinator
         id: coordinator
+        continue-on-error: true
         shell: bash
         env:
           AVAILABLE_MODELS: ${{ steps.model-availability.outputs.available-models }}
@@ -665,7 +666,7 @@ jobs:
           fi
 
       - name: Update cache on coordinator failure
-        if: (failure() || steps.fatal-guard.outputs.fatal-model != '') && (steps.select-model.outputs.model != '' || steps.fatal-guard.outputs.fatal-model != '') && steps.model-availability.outputs.cache-issue != ''
+        if: (failure() || steps.coordinator.outcome == 'failure' || steps.fatal-guard.outputs.fatal-model != '') && (steps.select-model.outputs.model != '' || steps.fatal-guard.outputs.fatal-model != '') && steps.model-availability.outputs.cache-issue != ''
         shell: bash
         env:
           MODEL: ${{ steps.fatal-guard.outputs.fatal-model || steps.select-model.outputs.model }}
@@ -1192,3 +1193,15 @@ jobs:
             fi
             gh issue comment "$ISSUE_NUMBER" -R "$ISSUE_REPOSITORY" --body "$reply_body"
           fi
+
+      - name: Verify coordinator outcome
+        if: always()
+        shell: bash
+        run: |
+          succeeded='${{ steps.coordinator.outcome == 'success' || steps.retry-coordinator.outcome == 'success' }}'
+          if [[ "$succeeded" == 'true' ]]; then
+            echo "Coordinator run succeeded (coordinator=${{ steps.coordinator.outcome }}, retry=${{ steps.retry-coordinator.outcome }})."
+            exit 0
+          fi
+          printf '::error::Coordinator did not succeed (coordinator=%s, retry=%s).\n' '${{ steps.coordinator.outcome }}' '${{ steps.retry-coordinator.outcome }}'
+          exit 1

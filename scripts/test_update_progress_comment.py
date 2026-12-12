@@ -380,3 +380,14 @@ def test_loop_metrics_prefers_retry_failure_mode():
     workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     line = next(line for line in workflow.splitlines() if 'LOOP_FAILURE_MODE:' in line)
     assert line.index('steps.retry-coordinator.outputs.failure_mode') < line.index('steps.fatal-guard.outputs.failure_mode')
+
+
+def test_run_stays_green_when_single_balance_retry_succeeds():
+    workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
+    coordinator = workflow.split('- name: Run coordinator', 1)[1].split('\n      - name:', 1)[0]
+    assert 'continue-on-error: true' in coordinator
+    gate = workflow.split('- name: Verify coordinator outcome', 1)[1].split('\n      - name:', 1)[0]
+    assert 'if: always()' in gate
+    assert "steps.coordinator.outcome == 'success' || steps.retry-coordinator.outcome == 'success'" in gate
+    assert '::error::' in gate
+    assert 'exit 1' in gate
