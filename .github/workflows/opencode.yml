@@ -170,6 +170,20 @@ jobs:
         run: |
           mv "$GITHUB_WORKSPACE/$DIAGNOSTICS_CHECKOUT" "$RUNNER_TEMP/agent-runner"
 
+      - name: Validate agent
+        shell: bash
+        env:
+          AGENT: ${{ inputs.agent || 'coordinator' }}
+        run: |
+          set -Eeuo pipefail
+          case "$AGENT" in
+            coordinator|kanban-manager|standing-issue-manager) ;;
+            *)
+              printf 'Unsupported OpenCode agent: %s\n' "$AGENT" >&2
+              exit 1
+              ;;
+          esac
+
       - name: Configure repository git identity
         run: |
           git config --local user.name "github-actions[bot]"
@@ -558,7 +572,7 @@ jobs:
           stop_token="$(openssl rand -hex 32)"
           : "${stop_token:?stop-commands fence token generation failed}"
           printf '::stop-commands::%s\n' "$stop_token"
-          printf 'Final coordinator command: opencode run %s --agent coordinator --model %q --title %q\n' "${coordinator_standalone_args[*]}" "$MODEL" "$coordinator_session_title"
+          printf 'Final agent command: opencode run %s --agent %q --model %q --title %q\n' "${coordinator_standalone_args[*]}" "$AGENT" "$MODEL" "$coordinator_session_title"
           printf 'Coordinator prompt:\n%s\n' "$PROMPT"
           # shellcheck disable=SC2329
           stop_diagnostics() {
@@ -624,7 +638,7 @@ jobs:
             exit 1
           fi
           set +e
-          timeout "${COORDINATOR_TIMEOUT}m" opencode run "${coordinator_standalone_args[@]}" --agent coordinator --model "$MODEL" --title "$coordinator_session_title" "$PROMPT" 2>&1 | tee "$RUNNER_TEMP/coordinator.out"
+          timeout "${COORDINATOR_TIMEOUT}m" opencode run "${coordinator_standalone_args[@]}" --agent "$AGENT" --model "$MODEL" --title "$coordinator_session_title" "$PROMPT" 2>&1 | tee "$RUNNER_TEMP/coordinator.out"
           coordinator_statuses=("${PIPESTATUS[@]}")
           printf '::%s::\n' "$stop_token"
           coordinator_status=${coordinator_statuses[0]}
@@ -848,6 +862,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           RECONCILED_BRANCH: ${{ steps.reconcile.outputs.branch }}
           RECONCILED_PRESERVE: ${{ steps.reconcile.outputs.preserve }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -Eeuo pipefail
           printf '::add-mask::%s\n' "$GITHUB_TOKEN"
@@ -873,7 +888,12 @@ jobs:
           # Remember where the coordinator left its work, so the run-result
           # comment can point at it even when there is nothing left to push.
           current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-          if [[ -z "$WORK_BRANCH" && -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "main" ]]; then
+          default_branch="${DEFAULT_BRANCH:-}"
+          if [[ -z "$default_branch" ]]; then
+            default_branch="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+            default_branch="${default_branch#origin/}"
+          fi
+          if [[ -z "$WORK_BRANCH" && -n "$current_branch" && "$current_branch" != "HEAD" && "$current_branch" != "$default_branch" && "$current_branch" != "main" && "$current_branch" != "stability-v2" ]]; then
             WORK_BRANCH="$current_branch"
           fi
 
