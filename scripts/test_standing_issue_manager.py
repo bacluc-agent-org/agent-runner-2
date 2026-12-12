@@ -93,7 +93,7 @@ def test_repository_backed_sources_preserve_current_issue_and_project_state():
             "model-discovery cache",
             "open",
             False,
-            "39cb3265b5bea3e90217eca976e6e0520e610cd16a5e7818b3d9d7fff8e4b908",
+            "8e7105690700aaf6da2e94f58365e45c7804b5b61e25fbe8eca61e1801585407",
         ),
         50: (
             "pull",
@@ -120,4 +120,4 @@ def test_repository_backed_sources_preserve_current_issue_and_project_state():
         assert record["url"].startswith("https://github.com/bacluc-agent/agent-todo/")
         assert record["url"].endswith(f"/{kind}s/{number}" if kind == "pull" else f"/{kind}s/{number}")
         assert record["body_sha256"] == body_sha256
-        assert record["provenance"].startswith("gh api repos/bacluc-agent/agent-todo/")
+        assert record["provenance"].startswith("source snapshot: gh api repos/bacluc-agent/agent-todo/")
