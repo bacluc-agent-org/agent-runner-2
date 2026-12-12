@@ -62,6 +62,7 @@ const plugin: Plugin = {
           reason: hit.reason,
           model: process.env.MODEL ?? "unknown",
           provider: hit.provider ?? "unknown",
+          provider_wide: hit.reason === "balance" || hit.reason === "auth",
           sessionID,
           error: hit.error ?? null,
           message,

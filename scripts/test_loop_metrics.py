@@ -99,6 +99,37 @@ class TestMain:
         with open(output_path) as f:
             assert f"metrics={json.dumps(artifact)}\n" in f.read()
 
+    def test_completed_env_outranks_artifact_max_steps(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        with open("loop-metrics.json", "w") as f:
+            json.dump(
+                {
+                    "steps": 12,
+                    "tokenCostPerStep": 0.042,
+                    "convergenceRate": 6,
+                    "failureMode": "max-steps",
+                    "terminatedAt": "2026-09-20T12:00:00+00:00",
+                },
+                f,
+            )
+        summary_path = tmp_path / "summary.md"
+        output_path = tmp_path / "output.txt"
+        monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+        monkeypatch.setenv("LOOP_STEPS", "0")
+        monkeypatch.setenv("LOOP_FAILURE_MODE", "completed")
+
+        assert loop_metrics.main() == 0
+
+        summary = summary_path.read_text()
+        assert "| Steps | 12 |" in summary
+        assert "| Mode source | env |" in summary
+        assert "| Disagreement | env=completed artifact=max-steps |" in summary
+        with open("loop-metrics.json") as f:
+            artifact = json.load(f)
+        assert artifact["step_count"] == 12
+        assert artifact["failure_mode"] == "completed"
+
     def test_emits_from_env_when_no_artifact(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         summary_path = tmp_path / "summary.md"
