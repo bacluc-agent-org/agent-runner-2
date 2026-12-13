@@ -2,7 +2,9 @@ name: Set up OpenCode
 description: >-
   Installs the OpenCode CLI and prepares the shared OpenCode configuration
   from the provision-machines repository, refreshes ChatGPT OAuth outside
-  OpenCode, and routes OpenAI requests through a per-job AISIX proxy.
+  OpenCode, and routes OpenAI requests through a per-job AISIX proxy. If the
+  OAuth refresh fails, it warns and continues without AISIX/OpenAI models
+  instead of failing the setup.
 inputs:
   force-bootstrap:
     description: Skip the shared dependency cache so the bootstrap path is exercised.
