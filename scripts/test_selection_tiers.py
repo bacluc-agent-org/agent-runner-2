@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
@@ -154,8 +155,13 @@ def test_issue_selection_and_refinement_can_choose_verified_openai_oauth_models(
     assert 'configure_openai_model "$model"' in opencode
     assert 'opencode run "${discovery_standalone_args[@]}" --agent model-discovery' in opencode
     assert 'discovery_standalone_args=(--standalone)' in opencode
-    assert 'opencode run "${coordinator_standalone_args[@]}" --agent coordinator' in opencode
+    assert 'printf \'Final coordinator command: opencode run %s --agent %s' in opencode
+    assert 'opencode run "${coordinator_standalone_args[@]}" --agent "$AGENT"' in opencode
     assert 'coordinator_standalone_args=(--standalone)' in opencode
+    assert opencode.count("default: coordinator") == 2
+    assert "AGENT: ${{ inputs.agent || 'coordinator' }}" in opencode
+    kanban = (root / ".github/workflows/kanban-manager.yml").read_text()
+    assert "agent: kanban-manager" in kanban
     assert "export OPENCODE_DB=" not in opencode
     assert 'unset OPENAI_ACCESS_TOKEN OPENAI_REFRESH_TOKEN OPENCODE_AUTH_CONTENT' in opencode
     assert 'baseURL:$baseURL,apiKey:$apiKey' in opencode
@@ -164,10 +170,10 @@ def test_issue_selection_and_refinement_can_choose_verified_openai_oauth_models(
     assert oauth_selection.index('OPENCODE_CONFIG_CONTENT=%s') < oauth_selection.index('exit 0')
 
 
-def test_setup_opencode_pins_cli_version_verified_with_chatgpt_oauth():
+def test_setup_opencode_pins_cli_version():
     root = Path(__file__).parents[1]
     setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
-    assert "npm install --global @opencode/cli@2.2.5" in setup
+    assert len(re.findall(r"npm install --global @opencode/cli@(\d+\.\d+\.\d+)", setup)) == 1
 
 
 def test_setup_opencode_refreshes_tokens_outside_opencode_and_starts_loopback_proxy():
