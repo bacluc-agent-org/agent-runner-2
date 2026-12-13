@@ -51,6 +51,19 @@ linked PRs, labels, and active run state; retain the active and most advanced it
 the rest to the state justified by freshly read evidence. Re-read project state after each
 reconciliation.
 
+Process one top item at a time in this order: `agent review`, `in progress`, `prioritized`,
+`refined`, then `backlog`. `human review` is terminal for this run: inspect it but never
+redispatch it. Promote `backlog` to `refined` only when the issue has `ready-for-implementation`;
+preserve a human-set `prioritized` status. Before dispatching or changing an in-flight item, read
+the issue body and comments, the sole `<!-- agent-progress -->` comment, and linked PRs. Move an
+item to `human review` only when a no-code task has delivered its result comment, or a code task
+has an open mergeable PR against the correct base (`devel` for `bacluc/provision-machines`) with
+green checks, no unanswered review thread, and a review run that found no issues. Otherwise keep
+the existing progress comment, record what remains there, and set the item to `refined`.
+When dispatching `opencode.yml`, run
+`gh workflow run opencode.yml -R "$GITHUB_REPOSITORY" -f available_models="$AVAILABLE_MODELS" -f cache_issue="$MODEL_AVAILABILITY_CACHE_ISSUE"`
+with the other dispatch inputs so the child run inherits the already-determined model list.
+
 Advance WIP after reconciliation and before any new work: process all `agent review` items, then
 all `in progress` items. For each item, attempt to move it to `human review` when the ready
 conditions hold (a no-code result comment, or an open mergeable PR with green checks, no
