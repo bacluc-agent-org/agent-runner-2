@@ -413,19 +413,31 @@ jobs:
           if ((${#free_models[@]})); then
             cheap_models+=("${free_models[@]}")
           fi
-          {
-            printf 'cheap-models<<CHEAP_MODELS_EOF\n'
-            if ((${#cheap_models[@]})); then printf '%s\n' "${cheap_models[@]}"; fi
-            printf 'CHEAP_MODELS_EOF\n'
-          } >> "$GITHUB_OUTPUT"
-          printf 'Cheap subagent models:\n'
-          if ((${#cheap_models[@]})); then printf '  %s\n' "${cheap_models[@]}"; else printf '  (none)\n'; fi
-          printf 'Strong subagent model: %s\n' "$model"
+          emit_cheap_models() {
+            local filtered_cheap_models=()
+            local cheap_model
+            if ((${#cheap_models[@]})); then
+              for cheap_model in "${cheap_models[@]}"; do
+                if [[ "$cheap_model" != "$model" ]]; then
+                  filtered_cheap_models+=("$cheap_model")
+                fi
+              done
+            fi
+            {
+              printf 'cheap-models<<CHEAP_MODELS_EOF\n'
+              if ((${#filtered_cheap_models[@]})); then printf '%s\n' "${filtered_cheap_models[@]}"; fi
+              printf 'CHEAP_MODELS_EOF\n'
+            } >> "$GITHUB_OUTPUT"
+            printf 'Cheap subagent models:\n'
+            if ((${#filtered_cheap_models[@]})); then printf '  %s\n' "${filtered_cheap_models[@]}"; else printf '  (none)\n'; fi
+            printf 'Strong subagent model: %s\n' "$model"
+          }
           requested_model="$model"
           if [[ "$model" == openai/* ]] && [[ -n "${OPENAI_PROXY_URL:-}" && -n "${OPENAI_PROXY_CALLER_KEY:-}" ]]; then
             configure_openai_model "$model"
             printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$OPENCODE_CONFIG_CONTENT" >> "$GITHUB_ENV"
             printf 'Model availability: requested %q is openai/* and OpenAI OAuth proxy is ready; skipping fallback\n' "$model"
+            emit_cheap_models
             echo "model=${model}" >> "$GITHUB_OUTPUT"
             printf '\n\n\n\n\n\n'
             printf 'Chosen model is %s (source: %s)\n' "$model" "$model_source"
@@ -483,6 +495,7 @@ jobs:
           printf '::%s::\n' "$stop_token"
 
           configure_openai_model "$model"
+          emit_cheap_models
           echo "model=${model}" >> "$GITHUB_OUTPUT"
           if [[ "$model" == openai/* ]]; then
             printf 'OPENCODE_CONFIG_CONTENT=%s\n' "$OPENCODE_CONFIG_CONTENT" >> "$GITHUB_ENV"

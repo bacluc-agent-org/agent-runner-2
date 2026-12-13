@@ -1,7 +1,6 @@
 import json
 import os
 import subprocess
-import textwrap
 import time
 import types
 from datetime import datetime, timezone
@@ -1989,8 +1988,11 @@ class TestWorkflowOpenRouterSelection:
     @staticmethod
     def _run_cheap_models_block(content, tmp_path, available_text, model, deny_re):
         start = content.index("cheap_models=()")
-        end = content.index('requested_model="$model"', start)
-        block = textwrap.dedent(content[start:end])
+        func_start = content.index("emit_cheap_models() {", start)
+        end = content.index("\n          }\n", func_start) + len("\n          }\n")
+        block = content[start:end]
+        mapfile_start = content.index("mapfile -t free_models")
+        mapfile_line = content[mapfile_start : content.index("\n", mapfile_start)].strip()
         available = tmp_path / "available-models.txt"
         available.write_text(available_text)
         output = tmp_path / "github-output"
@@ -2000,8 +2002,9 @@ class TestWorkflowOpenRouterSelection:
             f"GITHUB_OUTPUT={str(output)!r}\n"
             f"model={model!r}\n"
             f"deny_re={deny_re!r}\n"
-            "mapfile -t free_models < <(grep -E '^(opencode|openrouter)/[^[:space:]]+(-free|:free)$' \"$available_models_file\" | grep -Ev \"$deny_re\" | awk '!seen[$0]++')\n"
+            f"{mapfile_line}\n"
             f"{block}\n"
+            "emit_cheap_models\n"
         )
         result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
@@ -2022,7 +2025,7 @@ class TestWorkflowOpenRouterSelection:
         assert "Strong subagent model: opencode-go-openai/qwen3.8-flash" in stdout
         assert "cheap-models<<CHEAP_MODELS_EOF\nopencode/big-pickle\nopencode/a-free\nCHEAP_MODELS_EOF" in output
 
-    def test_cheap_subagent_models_equal_strong_when_only_big_pickle_is_available(self, tmp_path):
+    def test_cheap_subagent_models_empty_when_strong_is_only_big_pickle(self, tmp_path):
         content = Path(".github/workflows/opencode.yml").read_text()
         stdout, output = self._run_cheap_models_block(
             content,
@@ -2031,6 +2034,35 @@ class TestWorkflowOpenRouterSelection:
             "opencode/big-pickle",
             "^$",
         )
-        assert "Cheap subagent models:\n  opencode/big-pickle\n" in stdout
+        assert "Cheap subagent models:\n  (none)\n" in stdout
         assert "Strong subagent model: opencode/big-pickle" in stdout
-        assert "cheap-models<<CHEAP_MODELS_EOF\nopencode/big-pickle\nCHEAP_MODELS_EOF" in output
+        assert output == "cheap-models<<CHEAP_MODELS_EOF\nCHEAP_MODELS_EOF\n"
+
+    def test_cheap_subagent_models_exclude_strong_free_model(self, tmp_path):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        stdout, output = self._run_cheap_models_block(
+            content,
+            tmp_path,
+            "opencode/big-pickle\nopencode/a-free\n",
+            "opencode/a-free",
+            "^$",
+        )
+        assert "Cheap subagent models:\n  opencode/big-pickle\n" in stdout
+        assert "Strong subagent model: opencode/a-free" in stdout
+        assert output == "cheap-models<<CHEAP_MODELS_EOF\nopencode/big-pickle\nCHEAP_MODELS_EOF\n"
+
+    def test_cheap_models_emit_calls_precede_each_model_output(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        lines = content.splitlines()
+        calls = [i for i, line in enumerate(lines) if line.strip() == "emit_cheap_models"]
+        assert len(calls) == 2
+        echoes = [i for i, line in enumerate(lines) if 'echo "model=${model}"' in line]
+        assert len(echoes) == 2
+        assert calls[0] < echoes[0]
+        resolve = next(
+            i for i, line in enumerate(lines) if 'resolve_model "$requested_model"' in line
+        )
+        fallback = next(i for i, line in enumerate(lines) if 'model="$fallback_resolved"' in line)
+        assert calls[1] > resolve
+        assert calls[1] > fallback
+        assert calls[1] < echoes[-1]
