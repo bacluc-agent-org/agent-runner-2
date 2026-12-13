@@ -24,7 +24,7 @@ export function loadDenyPatterns(
     .split(/\r?\n/);
   if (!lines.length || lines.some((line) => !line.trim()))
     throw new Error(`Invalid or empty model deny-list: ${path}`);
-  return lines
+  const patterns = lines
     .map((line) => {
       if (line.trimStart().startsWith("#")) {
         if (line.includes("|"))
@@ -38,6 +38,9 @@ export function loadDenyPatterns(
       }
     })
     .filter((pattern): pattern is RegExp => pattern !== null);
+  if (!patterns.length)
+    throw new Error(`Model deny-list has no patterns: ${path}`);
+  return patterns;
 }
 
 export function isDenied(model: string, patterns: RegExp[]): boolean {

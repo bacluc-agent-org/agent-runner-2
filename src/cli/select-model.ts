@@ -16,7 +16,7 @@ try {
     available: (process.env.AVAILABLE_MODELS ?? "")
       .split(/\r?\n/)
       .filter(Boolean),
-    denyPatterns: loadDenyPatterns(),
+    denyPatterns: loadDenyPatterns(process.env.MODEL_DENY_LIST_PATH),
     requested: mode === "coordinator" ? process.env.REQUESTED_MODEL : undefined,
     explicit: process.env.IS_EXPLICIT_REQUEST === "true",
     credentials: {
