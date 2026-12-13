@@ -117,10 +117,20 @@ output before dispatching.
   `<details>` fold inside the implementation section.
 - `dump_subagent_transcripts.py` — dumps agent session transcripts for
   debugging.
+- `model_task_clusters.py` — reads the `### Action runs` tables from the
+  permanent progress comments, classifies each issue into a task kind, and
+  aggregates final outcomes per `(agent, kind)` cluster. `--report` prints a
+  Markdown report, `--refresh-cache` writes the compact recommendation cache,
+  and `--recommend-issue N` prints one JSON line for the model-selection step.
 - `refresh-token.py` / `chatgpt-login.py` — refresh the ChatGPT OAuth bearer
   token without OpenCode, or fall back to a browser login.
 - `issue-selection-tail.txt` — the default selection instructions appended to
   the issue-selector prompt.
+
+The analysis keeps its recommendations in the `model-task-clusters cache` issue
+of `ISSUE_REPOSITORY`, labelled `agent-ignore` so no agent picks it up as a
+task. The script finds it by its exact title; set the
+`MODEL_TASK_CLUSTERS_CACHE_ISSUE` variable to pin a different issue number.
 
 ## GitHub CLI wrapper
 
@@ -162,15 +172,16 @@ and verifies forwarding and historical denial in a later step outside the checko
 
 Set these in Settings → Secrets and variables → Actions → Variables:
 
-| Variable                         | Description                                                                                                                                | Default                             |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- |
-| `ISSUE_REPOSITORY`               | Repository for issue tracking and cache (format: `owner/repo`)                                                                             | `github.repository`                 |
-| `MODEL_AVAILABILITY_CACHE_ISSUE` | Issue number used as the model-availability cache                                                                                          | auto-detected                       |
-| `FORK_INVITE_USER`               | GitHub user invited with `push` on every new fork (exposed to the `github-fork-invite` skill as `GITHUB_FORK_INVITE_USER`; empty disables) | unset (skill no-op)                 |
-| `REVIEW_FIXES_OWNER`             | GitHub account (organization or user) whose authored pull requests the _review-fixes_ workflow searches for review comments                | `github.repository_owner`           |
-| `KANBAN_PROJECT_NUMBER`          | Organization project number for the implementation Kanban manager                                                                          | unset (Kanban manager skips work)   |
-| `STANDING_PROJECT_NUMBER`        | Organization project number for the standing-issues manager                                                                                | unset (standing manager skips work) |
-| `MAX_AGENT_DISPATCHES`           | Maximum new coordinator dispatches per project-manager run                                                                                 | `5`                                 |
+| Variable                          | Description                                                                                                                                | Default                             |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- |
+| `ISSUE_REPOSITORY`                | Repository for issue tracking and cache (format: `owner/repo`)                                                                             | `github.repository`                 |
+| `MODEL_AVAILABILITY_CACHE_ISSUE`  | Issue number used as the model-availability cache                                                                                          | auto-detected                       |
+| `MODEL_TASK_CLUSTERS_CACHE_ISSUE` | Issue number of the `model-task-clusters cache` recommendation cache                                                                       | auto-detected                       |
+| `FORK_INVITE_USER`                | GitHub user invited with `push` on every new fork (exposed to the `github-fork-invite` skill as `GITHUB_FORK_INVITE_USER`; empty disables) | unset (skill no-op)                 |
+| `REVIEW_FIXES_OWNER`              | GitHub account (organization or user) whose authored pull requests the _review-fixes_ workflow searches for review comments                | `github.repository_owner`           |
+| `KANBAN_PROJECT_NUMBER`           | Organization project number for the implementation Kanban manager                                                                          | unset (Kanban manager skips work)   |
+| `STANDING_PROJECT_NUMBER`         | Organization project number for the standing-issues manager                                                                                | unset (standing manager skips work) |
+| `MAX_AGENT_DISPATCHES`            | Maximum new coordinator dispatches per project-manager run                                                                                 | `5`                                 |
 
 ### Project manager configuration
 
