@@ -1,5 +1,5 @@
 import { classifyEvent } from "../classify.ts";
-import type { Event } from "@opencode-ai/sdk";
+import type { AnyEvent } from "../classify.ts";
 import type { Plugin } from "@opencode/plugin/promise/plugin";
 import { writeFileSync } from "node:fs";
 
@@ -39,13 +39,62 @@ export function messageOf(error: unknown): string {
 
 const plugin: Plugin = {
   id: "fatal-error-guard",
-  setup(context) {
+  async setup(context) {
     const controller = new AbortController();
+    const candidate = context as any;
+    const v2Subscribe = candidate?.event?.subscribe;
+    const v1Subscribe = candidate?.client?.event?.subscribe;
+    const isV2 = typeof v2Subscribe === "function";
+    const isV1 = typeof v1Subscribe === "function";
+    const subscribe = isV2 ? v2Subscribe : isV1 ? v1Subscribe : undefined;
+    const api = isV2
+      ? "context.event.subscribe (v2)"
+      : isV1
+        ? "context.client.event.subscribe (v1)"
+        : "no supported subscribe API";
+    const shape = (() => {
+      try {
+        return Object.keys(candidate ?? {}).join(", ") || "none";
+      } catch {
+        return "unavailable";
+      }
+    })();
+    const types = `context.event.subscribe=${typeof v2Subscribe}, context.client.event.subscribe=${typeof v1Subscribe}`;
+    const setupError = (detail: string, cause?: unknown) => {
+      const error = new Error(
+        `fatal-error-guard: incompatible plugin context (keys: ${shape}; ${types}; selected: ${api}). ${detail} Expected v2 context.event.subscribe() to return an AsyncIterable or v1 context.client.event.subscribe() to return { stream: AsyncIterable }; fatal handling is not installed.`,
+        cause === undefined ? undefined : { cause },
+      );
+      console.error(error.message);
+      return error;
+    };
+
+    if (!subscribe)
+      throw setupError("No usable event subscription API was found.");
+
+    let result: unknown;
+    try {
+      result = await subscribe.call(
+        isV2 ? candidate.event : candidate.client.event,
+        {
+          signal: controller.signal,
+        },
+      );
+    } catch (error) {
+      throw setupError("Event subscription failed.", error);
+    }
+    const stream = isV2 ? result : (result as any)?.stream;
+    if (typeof stream?.[Symbol.asyncIterator] !== "function") {
+      throw setupError(
+        isV2
+          ? "The v2 subscription result is not an AsyncIterable."
+          : "The v1 subscription result does not contain an AsyncIterable stream.",
+      );
+    }
+
     void (async () => {
-      for await (const event of context.event.subscribe({
-        signal: controller.signal,
-      })) {
-        const hit = classifyEvent(event as Event, {
+      for await (const event of stream) {
+        const hit = classifyEvent(event as AnyEvent, {
           model: process.env.MODEL,
         });
         if (!hit) continue;
@@ -79,7 +128,7 @@ const plugin: Plugin = {
     })().catch((e) =>
       console.error("fatal-error-guard: event stream failed:", String(e)),
     );
-    return () => controller.abort();
+    return async () => controller.abort();
   },
 };
 

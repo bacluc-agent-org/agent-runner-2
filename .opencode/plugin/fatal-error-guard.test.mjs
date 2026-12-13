@@ -1,8 +1,52 @@
 import { classifyEvent } from "../classify.ts";
 import plugin, { messageOf } from "./fatal-error-guard.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import test from "node:test";
+
+const freshTemp = (name) => mkdtempSync(`${tmpdir()}/fatal-guard-${name}-`);
+
+const mockExit = () => {
+  const original = process.exit;
+  let code = null;
+  process.exit = (value) => {
+    code = value;
+    throw new Error("exit");
+  };
+  return {
+    get code() {
+      return code;
+    },
+    restore: () => {
+      process.exit = original;
+    },
+  };
+};
+
+const captureConsoleError = async (fn) => {
+  const original = console.error;
+  const messages = [];
+  console.error = (...args) => messages.push(args.join(" "));
+  try {
+    await fn();
+  } finally {
+    console.error = original;
+  }
+  return messages.join("\n");
+};
+
+const v1Stream = (events) => ({
+  async *[Symbol.asyncIterator]() {
+    yield* events;
+  },
+});
 
 const apiErr = (statusCode, message = "", responseBody = "") => ({
   name: "APIError",
@@ -326,22 +370,19 @@ test("v2 classify: session.step.failed message → balance", () => {
 });
 
 test("plugin setup v2: subscribe captures options.signal, exits on fatal", async () => {
-  const tmp = (process.env.RUNNER_TEMP = "/tmp/fatal-guard-test-1");
+  const tmp = freshTemp("v2-fatal");
   const markerPath = `${tmp}/opencode-fatal.json`;
-  const origExit = process.exit;
-  let exitCode = null;
-  process.exit = function (code) {
-    exitCode = code;
-    throw new Error("exit");
-  };
-  const cleanup = () => {
-    process.exit = origExit;
-  };
+  const originalTemp = process.env.RUNNER_TEMP;
+  process.env.RUNNER_TEMP = tmp;
+  const exit = mockExit();
+  let cleanup;
+  let signal;
   try {
     mkdirSync(tmp, { recursive: true });
-    const unsub = plugin.setup({
+    cleanup = await plugin.setup({
       event: {
-        async *subscribe({ signal }) {
+        async *subscribe(options) {
+          signal = options.signal;
           await Promise.resolve();
           yield {
             type: "session.error",
@@ -355,33 +396,31 @@ test("plugin setup v2: subscribe captures options.signal, exits on fatal", async
       },
     });
     await new Promise((r) => setTimeout(r, 10));
-    unsub();
   } catch (e) {
-    // ignore exit throw
+    assert.equal(e.message, "exit");
+  } finally {
+    cleanup?.();
+    exit.restore();
+    process.env.RUNNER_TEMP = originalTemp;
   }
-  cleanup();
-  assert.equal(exitCode, 1);
+  assert.equal(exit.code, 1);
+  assert.ok(signal);
   const marker = JSON.parse(readFileSync(markerPath, "utf8"));
   assert.equal(marker.reason, "balance");
   assert.equal(marker.message, "Insufficient balance");
   assert.equal(marker.sessionID, "s1");
+  rmSync(tmp, { recursive: true, force: true });
 });
 
 test("plugin setup v2: benign event does not exit", async () => {
-  const tmp = (process.env.RUNNER_TEMP = "/tmp/fatal-guard-test-2");
+  const tmp = freshTemp("v2-benign");
   const markerPath = `${tmp}/opencode-fatal.json`;
-  const origExit = process.exit;
-  let exitCode = null;
-  process.exit = function (code) {
-    exitCode = code;
-    throw new Error("exit");
-  };
-  const cleanup = () => {
-    process.exit = origExit;
-  };
+  const originalTemp = process.env.RUNNER_TEMP;
+  process.env.RUNNER_TEMP = tmp;
+  const exit = mockExit();
+  let cleanup;
   try {
-    mkdirSync(tmp, { recursive: true });
-    const unsub = plugin.setup({
+    cleanup = await plugin.setup({
       event: {
         async *subscribe({ signal }) {
           yield { type: "message.part.updated", data: {} };
@@ -389,16 +428,130 @@ test("plugin setup v2: benign event does not exit", async () => {
       },
     });
     await new Promise((r) => setTimeout(r, 10));
-    unsub();
-  } catch (e) {
-    // ignore
+  } finally {
+    cleanup?.();
+    exit.restore();
+    process.env.RUNNER_TEMP = originalTemp;
   }
-  cleanup();
-  assert.equal(exitCode, null);
+  assert.equal(exit.code, null);
+  const markerExists = existsSync(markerPath);
+  rmSync(tmp, { recursive: true, force: true });
+  assert.equal(markerExists, false);
+});
+
+test("plugin setup v1: client.event.subscribe {stream} exits on fatal", async () => {
+  const tmp = freshTemp("v1-fatal");
+  const markerPath = `${tmp}/opencode-fatal.json`;
+  const originalTemp = process.env.RUNNER_TEMP;
+  process.env.RUNNER_TEMP = tmp;
+  const exit = mockExit();
+  let cleanup;
   try {
-    readFileSync(markerPath, "utf8");
-    assert.fail("marker should not exist");
-  } catch (e) {
-    assert.ok(true);
+    cleanup = await plugin.setup({
+      client: {
+        event: {
+          subscribe: async () => ({
+            stream: v1Stream([
+              {
+                type: "session.error",
+                properties: { error: apiErr(401, "bad key"), sessionID: "s2" },
+              },
+            ]),
+          }),
+        },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  } catch (error) {
+    assert.equal(error.message, "exit");
+  } finally {
+    cleanup?.();
+    exit.restore();
+    process.env.RUNNER_TEMP = originalTemp;
   }
+  assert.equal(exit.code, 1);
+  const marker = JSON.parse(readFileSync(markerPath, "utf8"));
+  assert.equal(marker.reason, "auth");
+  assert.equal(marker.message, "bad key");
+  assert.equal(marker.sessionID, "s2");
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+test("plugin setup v1: benign event does not exit", async () => {
+  const tmp = freshTemp("v1-benign");
+  const originalTemp = process.env.RUNNER_TEMP;
+  process.env.RUNNER_TEMP = tmp;
+  const exit = mockExit();
+  let cleanup;
+  try {
+    cleanup = await plugin.setup({
+      client: {
+        event: {
+          subscribe: async () => ({
+            stream: v1Stream([
+              { type: "message.part.updated", properties: {} },
+            ]),
+          }),
+        },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  } finally {
+    cleanup?.();
+    exit.restore();
+    process.env.RUNNER_TEMP = originalTemp;
+    assert.equal(exit.code, null);
+    assert.throws(() => readFileSync(`${tmp}/opencode-fatal.json`));
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("plugin setup: missing event API fails with a diagnostic", async () => {
+  let error;
+  const diagnostic = await captureConsoleError(async () => {
+    await assert.rejects(
+      () => plugin.setup({}),
+      (caught) => {
+        error = caught;
+        return /fatal handling is not installed/.test(caught.message);
+      },
+    );
+  });
+  assert.match(diagnostic, /fatal-error-guard/);
+  assert.match(diagnostic, /context\.event\.subscribe/);
+  assert.match(error.message, /expected v2/i);
+});
+
+test("plugin setup: incompatible event object fails with a diagnostic", async () => {
+  const diagnostic = await captureConsoleError(async () => {
+    await assert.rejects(
+      () => plugin.setup({ event: { subscribe: "nope" } }),
+      /No usable event subscription API was found/,
+    );
+  });
+  assert.match(diagnostic, /fatal-error-guard/);
+  assert.match(diagnostic, /fatal handling is not installed/);
+});
+
+test("plugin setup: v2 subscription result is not an AsyncIterable", async () => {
+  const diagnostic = await captureConsoleError(async () => {
+    await assert.rejects(
+      () => plugin.setup({ event: { subscribe: async () => ({}) } }),
+      /v2 subscription result is not an AsyncIterable/,
+    );
+  });
+  assert.match(diagnostic, /fatal handling is not installed/);
+});
+
+test("plugin setup: v1 subscription result missing AsyncIterable stream fails setup", async () => {
+  const diagnostic = await captureConsoleError(async () => {
+    await assert.rejects(
+      () =>
+        plugin.setup({
+          client: { event: { subscribe: async () => ({ stream: {} }) } },
+        }),
+      /v1 subscription result does not contain an AsyncIterable stream/,
+    );
+  });
+  assert.match(diagnostic, /fatal handling is not installed/);
 });
