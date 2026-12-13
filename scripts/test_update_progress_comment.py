@@ -331,23 +331,22 @@ def test_coordinator_and_subagents_receive_canonical_progress_policy():
     assert 'newest issue comment authored by the authenticated user' in policy
     assert 'Never create another marked or unmarked progress or status comment' in policy
     assert 'including per run, per step, per milestone, or by a subagent' in policy
-    assert 'Post a separate comment ONLY as a short reply to a human comment' in policy
+    assert 'Never post separate marked or unmarked acknowledgement, status, noise, or extra comments' in policy
     assert 'Pass these rules verbatim into every subagent prompt' in policy
 
 
-def test_human_feedback_is_checked_before_finishing_progress():
+def test_finish_updates_canonical_progress_without_reply_comments():
     workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     result = workflow.split('- name: Post run-result comment', 1)[1]
-    assert result.index('last_human_comment=$(gh issue view') < result.index('--mode finish')
-    assert result.index('--mode finish') < result.index('gh issue comment "$ISSUE_NUMBER"')
-    assert 'actor=$(gh api user --jq .login)' in result
-    assert result.count('.author.login != \\\"$actor\\\"') == 3
+    assert 'update_progress_comment.py' in result
+    assert '--mode finish' in result
+    assert 'gh issue comment "$ISSUE_NUMBER"' not in result
+    assert 'Thanks for the feedback — picking it up.' not in result
 
 
-def test_human_feedback_is_requeried_against_pre_update_baseline():
+def test_finish_has_no_human_feedback_reply_detection():
     workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     result = workflow.split('- name: Post run-result comment', 1)[1]
-    assert 'progress_baseline=' in result
-    assert result.index('progress_baseline=') < result.index('--mode finish')
-    assert result.index('--mode finish') < result.rindex('last_human_comment=$(gh issue view')
-    assert '[[ "$last_human_comment" > "$progress_baseline" ]]' in result
+    assert 'last_human_comment=' not in result
+    assert 'progress_baseline=' not in result
+    assert 'new_comment_needed=' not in result
