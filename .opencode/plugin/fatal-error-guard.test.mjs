@@ -364,6 +364,7 @@ test("plugin setup v2: subscribe captures options.signal, exits on fatal", async
   const marker = JSON.parse(readFileSync(markerPath, "utf8"));
   assert.equal(marker.reason, "balance");
   assert.equal(marker.message, "Insufficient balance");
+  assert.equal(marker.provider_wide, true);
   assert.equal(marker.sessionID, "s1");
 });
 

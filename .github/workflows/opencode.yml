@@ -651,18 +651,23 @@ jobs:
         shell: bash
         run: |
           if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then
-            reason=$(jq -r '.reason' "$RUNNER_TEMP/opencode-fatal.json")
-            fatal_model=$(jq -r '.model' "$RUNNER_TEMP/opencode-fatal.json")
-            fatal_provider_wide=$(jq -r '.provider_wide == true' "$RUNNER_TEMP/opencode-fatal.json")
-            fatal_message=$(jq -r '(.message // empty) | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " ")' "$RUNNER_TEMP/opencode-fatal.json")
-            printf '::error::fatal provider error (%s) from model %s: %s\n' "$reason" "$fatal_model" "${fatal_message:-unknown}"
-            {
-              echo "fatal-model=${fatal_model}"
-              echo "fatal-reason=${reason}"
-              echo "fatal-provider=${fatal_model%/*}"
-              echo "fatal-provider-wide=${fatal_provider_wide}"
-              echo "failure_mode=error"
-            } >> "$GITHUB_OUTPUT"
+            fatal_stage=$(jq -r '.stage // "unknown"' "$RUNNER_TEMP/opencode-fatal.json")
+            if [[ "$fatal_stage" != "coordinator" ]]; then
+              printf '::notice::Ignoring fatal marker from stage %s (not coordinator).\n' "$fatal_stage"
+            else
+              reason=$(jq -r '.reason' "$RUNNER_TEMP/opencode-fatal.json")
+              fatal_model=$(jq -r '.model' "$RUNNER_TEMP/opencode-fatal.json")
+              fatal_provider_wide=$(jq -r '.provider_wide == true' "$RUNNER_TEMP/opencode-fatal.json")
+              fatal_message=$(jq -r '(.message // empty) | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " ")' "$RUNNER_TEMP/opencode-fatal.json")
+              printf '::error::fatal provider error (%s) from model %s: %s\n' "$reason" "$fatal_model" "${fatal_message:-unknown}"
+              {
+                echo "fatal-model=${fatal_model}"
+                echo "fatal-reason=${reason}"
+                echo "fatal-provider=${fatal_model%/*}"
+                echo "fatal-provider-wide=${fatal_provider_wide}"
+                echo "failure_mode=error"
+              } >> "$GITHUB_OUTPUT"
+            fi
           fi
 
       - name: Update cache on coordinator failure
@@ -690,7 +695,7 @@ jobs:
 
       - name: Retry coordinator on balance fatal (single retry)
         id: retry-coordinator
-        if: always() && steps.select-model.outcome == 'success' && steps.fatal-guard.outputs.fatal-reason == 'balance' && steps.fatal-guard.outcome == 'success'
+        if: always() && steps.select-model.outcome == 'success' && steps.coordinator.outcome == 'failure' && steps.fatal-guard.outputs.fatal-reason == 'balance' && steps.fatal-guard.outcome == 'success'
         shell: bash
         env:
           FAILED_MODEL: ${{ steps.select-model.outputs.model }}
@@ -792,13 +797,14 @@ jobs:
           echo "model=$retry_model" >> "$GITHUB_OUTPUT"
           # re-run coordinator (simplified: run opencode run again)
           rm -f "$RUNNER_TEMP/opencode-fatal.json"
-          if [[ -f "$RUNNER_TEMP/coordinator_prompt_base.txt" ]]; then
-            PROMPT_RETRY=$(printf 'model: %s \n%s\n\n%s' "$retry_model" "$(cat "$RUNNER_TEMP/coordinator_prompt_base.txt")" "$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")")
-          else
-            PROMPT_RETRY=$(printf 'model: %s \n\n%s' "$retry_model" "$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")")
+          if [[ ! -f "$RUNNER_TEMP/coordinator_prompt_base.txt" ]]; then
+            echo "Missing coordinator prompt base; cannot retry without the user task." >&2
+            exit 1
           fi
+          PROMPT_RETRY=$(printf 'model: %s \n%s\n\n%s' "$retry_model" "$(cat "$RUNNER_TEMP/coordinator_prompt_base.txt")" "$(cat "$RUNNER_TEMP/agent-runner/scripts/progress-reporting.txt")")
           coordinator_standalone_args=(--standalone)
           unset OPENAI_ACCESS_TOKEN OPENAI_REFRESH_TOKEN OPENCODE_AUTH_CONTENT
+          export MODEL="$retry_model"
           echo "Retrying coordinator with model $retry_model"
           set +e
           stop_token="$(openssl rand -hex 32)"
@@ -810,6 +816,9 @@ jobs:
           rc=${retry_statuses[0]}
           coordinator_tee_status=${retry_statuses[1]}
           set -e
+          if ((rc == 124)); then
+            echo "failure_mode=timeout" >> "$GITHUB_OUTPUT"
+          fi
           if [[ -f "$RUNNER_TEMP/opencode-fatal.json" ]]; then
             reason=$(jq -r '.reason' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_model=$(jq -r '.model' "$RUNNER_TEMP/opencode-fatal.json")
@@ -1099,7 +1108,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           COMMENT_ID: ${{ steps.run-start-comment.outputs.comment_id }}
           MODEL: ${{ steps.retry-coordinator.outputs.model || steps.select-model.outputs.model }}
-          COORDINATOR_OUTCOME: ${{ steps.retry-coordinator.outcome || steps.coordinator.outcome }}
+          COORDINATOR_OUTCOME: ${{ steps.retry-coordinator.outcome != 'skipped' && steps.retry-coordinator.outcome || steps.coordinator.outcome }}
           COORDINATOR_STATUS: ${{ steps.retry-coordinator.outputs.coordinator_status || steps.coordinator.outputs.coordinator_status || '1' }}
           RECONCILED_STATUS: ${{ steps.reconcile.outputs.status || 'genuine-failure' }}
           FATAL_REASON: ${{ steps.retry-coordinator.outputs.fatal-reason || steps.fatal-guard.outputs.fatal-reason }}
@@ -1114,7 +1123,9 @@ jobs:
           RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
           # Determine status
-          if [[ -n "${FATAL_REASON:-}" && "${RETRY_FAILURE_MODE:-}" != "completed" ]]; then
+          if [[ "${RETRY_FAILURE_MODE:-}" == "timeout" ]]; then
+            STATUS="⚠️ timeout (retry exit ${COORDINATOR_STATUS:-124})"
+          elif [[ -n "${FATAL_REASON:-}" && "${RETRY_FAILURE_MODE:-}" != "completed" ]]; then
             STATUS="❌ fatal error: $FATAL_REASON"
           elif [[ "${RETRY_FAILURE_MODE:-}" == "completed" ]]; then
             STATUS="✅ completed"
@@ -1127,7 +1138,9 @@ jobs:
               *) STATUS="❌ failed (coordinator exit ${COORDINATOR_STATUS:-${COORDINATOR_OUTCOME:-unknown}})" ;;
             esac
           fi
-          REPORTED_FAILURE_REASON="${FATAL_REASON:-}"; if [[ "${RETRY_FAILURE_MODE:-}" == "completed" ]]; then REPORTED_FAILURE_REASON=""; fi
+          REPORTED_FAILURE_REASON="${FATAL_REASON:-}"
+          if [[ "${RETRY_FAILURE_MODE:-}" == "completed" ]]; then REPORTED_FAILURE_REASON=""; fi
+          if [[ "${RETRY_FAILURE_MODE:-}" == "timeout" ]]; then REPORTED_FAILURE_REASON="timeout"; fi
 
           # Check for an existing PR in the fixed target repository.
           PR_URL=""

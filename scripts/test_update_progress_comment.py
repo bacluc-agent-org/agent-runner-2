@@ -376,6 +376,55 @@ def test_post_result_clears_failure_reason_when_retry_completed():
     assert '--failure-reason "${FATAL_REASON:-}"' not in result
 
 
+def test_balance_retry_requires_coordinator_failure():
+    workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
+    retry = workflow.split('- name: Retry coordinator on balance fatal (single retry)', 1)[1].split('\n      - name:', 1)[0]
+    condition = next(line for line in retry.splitlines() if line.strip().startswith('if:'))
+    assert "steps.coordinator.outcome == 'failure'" in condition
+
+
+def test_balance_retry_fails_without_coordinator_prompt_base():
+    workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
+    retry = workflow.split('- name: Retry coordinator on balance fatal (single retry)', 1)[1].split('\n      - name:', 1)[0]
+    assert 'if [[ ! -f "$RUNNER_TEMP/coordinator_prompt_base.txt" ]]; then' in retry
+    assert 'cannot retry without the user task' in retry
+    assert retry.count('PROMPT_RETRY=$(printf') == 1
+
+
+def test_fatal_guard_ignores_non_coordinator_stage():
+    workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
+    guard = workflow.split('- name: Fatal guard', 1)[1].split('\n      - name:', 1)[0]
+    assert "fatal_stage=$(jq -r '.stage // \"unknown\"' \"$RUNNER_TEMP/opencode-fatal.json\")" in guard
+    stage_check = guard.index('if [[ "$fatal_stage" != "coordinator" ]]; then')
+    assert stage_check < guard.index('echo "fatal-model=')
+    assert 'Ignoring fatal marker from stage' in guard
+
+
+def test_balance_retry_timeout_sets_timeout_failure_mode():
+    workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
+    retry = workflow.split('- name: Retry coordinator on balance fatal (single retry)', 1)[1].split('\n      - name:', 1)[0]
+    timeout = retry.index('if ((rc == 124)); then')
+    assert 'echo "failure_mode=timeout" >> "$GITHUB_OUTPUT"' in retry[timeout:]
+    assert timeout < retry.index('if ((rc != 0)); then')
+    assert 'export MODEL="$retry_model"' in retry
+    assert retry.index('export MODEL="$retry_model"') < retry.index('timeout "${COORDINATOR_TIMEOUT}m" opencode run')
+
+
+def test_post_result_reports_retry_timeout_before_fatal_reason():
+    workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
+    result = workflow.split('- name: Post run-result comment', 1)[1].split('run: |', 1)[1]
+    timeout = result.index('if [[ "${RETRY_FAILURE_MODE:-}" == "timeout" ]]; then')
+    assert timeout < result.index('if [[ -n "${FATAL_REASON:-}"')
+    assert 'STATUS="⚠️ timeout (retry exit ${COORDINATOR_STATUS:-124})"' in result
+    assert 'REPORTED_FAILURE_REASON="timeout"' in result
+
+
+def test_post_result_ignores_skipped_retry_outcome():
+    workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
+    line = next(line for line in workflow.splitlines() if 'COORDINATOR_OUTCOME:' in line)
+    assert "steps.retry-coordinator.outcome != 'skipped'" in line
+
+
 def test_loop_metrics_prefers_retry_failure_mode():
     workflow = (upc.TEMPLATE.parent.parent / '.github/workflows/opencode.yml').read_text(encoding='utf-8')
     line = next(line for line in workflow.splitlines() if 'LOOP_FAILURE_MODE:' in line)
