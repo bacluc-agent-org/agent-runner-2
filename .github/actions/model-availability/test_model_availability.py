@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import textwrap
 import time
 import types
 from datetime import datetime, timezone
@@ -1984,3 +1985,52 @@ class TestWorkflowOpenRouterSelection:
             text=True,
         )
         assert kept.returncode == 0, "opencode/big-pickle must be kept"
+
+    @staticmethod
+    def _run_cheap_models_block(content, tmp_path, available_text, model, deny_re):
+        start = content.index("cheap_models=()")
+        end = content.index('requested_model="$model"', start)
+        block = textwrap.dedent(content[start:end])
+        available = tmp_path / "available-models.txt"
+        available.write_text(available_text)
+        output = tmp_path / "github-output"
+        script = (
+            "set -Eeuo pipefail\n"
+            f"available_models_file={str(available)!r}\n"
+            f"GITHUB_OUTPUT={str(output)!r}\n"
+            f"model={model!r}\n"
+            f"deny_re={deny_re!r}\n"
+            "mapfile -t free_models < <(grep -E '^(opencode|openrouter)/[^[:space:]]+(-free|:free)$' \"$available_models_file\" | grep -Ev \"$deny_re\" | awk '!seen[$0]++')\n"
+            f"{block}\n"
+        )
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        return result.stdout, output.read_text()
+
+    def test_cheap_subagent_models_cover_big_pickle_and_available_free_models(self, tmp_path):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        assert "CHEAP_MODELS: ${{ steps.select-model.outputs.cheap-models }}" in content
+        assert "STRONG_MODEL: ${{ steps.select-model.outputs.model }}" in content
+        stdout, output = self._run_cheap_models_block(
+            content,
+            tmp_path,
+            "opencode/big-pickle\nopencode/a-free\nopencode/mimo-v2.5-free\nopencode-go-openai/qwen3.8-flash\n",
+            "opencode-go-openai/qwen3.8-flash",
+            "/mimo-v2",
+        )
+        assert "Cheap subagent models:\n  opencode/big-pickle\n  opencode/a-free\n" in stdout
+        assert "Strong subagent model: opencode-go-openai/qwen3.8-flash" in stdout
+        assert "cheap-models<<CHEAP_MODELS_EOF\nopencode/big-pickle\nopencode/a-free\nCHEAP_MODELS_EOF" in output
+
+    def test_cheap_subagent_models_equal_strong_when_only_big_pickle_is_available(self, tmp_path):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        stdout, output = self._run_cheap_models_block(
+            content,
+            tmp_path,
+            "opencode/big-pickle\n",
+            "opencode/big-pickle",
+            "^$",
+        )
+        assert "Cheap subagent models:\n  opencode/big-pickle\n" in stdout
+        assert "Strong subagent model: opencode/big-pickle" in stdout
+        assert "cheap-models<<CHEAP_MODELS_EOF\nopencode/big-pickle\nCHEAP_MODELS_EOF" in output
