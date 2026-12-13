@@ -64,11 +64,11 @@ check 'opencode node dependencies (npm ci)' npm ci --prefix "$opencode_test_dir"
 check 'opencode plugin tests (node --test)' node --test "$opencode_test_dir/plugin/"*.test.mjs
 check 'opencode tool tests (node --test)' node --test "$opencode_test_dir/tool/"*.test.mjs
 if command -v uv > /dev/null 2>&1; then
-  check 'pytest (scripts tests)' uv run --group dev python -m pytest -q
+  check 'pytest (repository tests)' uv run --group dev python -m pytest -q scripts .github/actions/model-availability
 elif command -v pytest > /dev/null 2>&1; then
-  check 'pytest (scripts tests)' pytest -q
+  check 'pytest (repository tests)' pytest -q scripts .github/actions/model-availability
 else
-  check 'pytest (scripts tests)' bash -c 'python3 -m pip install --quiet pytest && python3 -m pytest -q'
+  check 'pytest (repository tests)' bash -c 'python3 -m pip install --quiet pytest && python3 -m pytest -q scripts .github/actions/model-availability'
 fi
 
 if [ "$status" != "0" ]; then
