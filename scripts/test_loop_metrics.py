@@ -59,6 +59,22 @@ class TestLoadArtifact:
         assert m["failure_mode"] == "max-steps"
         assert m["terminated_at"] == "2026-09-20T12:00:00+00:00"
 
+    def test_sanitizes_untrusted_failure_mode_from_artifact(self, tmp_path):
+        artifact_path = tmp_path / "loop-metrics.json"
+        base = {
+            "steps": 12,
+            "tokenCostPerStep": 0.042,
+            "convergenceRate": 6,
+            "terminatedAt": "2026-09-20T12:00:00+00:00",
+        }
+        artifact_path.write_text(json.dumps({**base, "failureMode": "injected<script>|x"}))
+        result = loop_metrics.load_artifact(str(artifact_path))
+        assert result["failure_mode"] == "unknown"
+        assert "injected" not in str(result)
+        artifact_path.write_text(json.dumps({**base, "failureMode": 123}))
+        result = loop_metrics.load_artifact(str(artifact_path))
+        assert result["failure_mode"] == "unknown"
+
     def test_returns_none_when_artifact_missing(self, tmp_path):
         assert loop_metrics.load_artifact(str(tmp_path / "missing.json")) is None
 
