@@ -1981,6 +1981,15 @@ class TestWorkflowOpenRouterSelection:
         assert "'. + {($model): {\"ok\": false, \"checked\": $checked}}'" in update
         assert 'fatal_provider_wide=$(jq -r \'.provider_wide == true\'' in content
 
+    def test_fatal_guard_writes_provider_wide_marker(self):
+        plugin = Path(".opencode/plugin/fatal-error-guard.ts").read_text()
+        assert "provider_wide: isProviderWide(hit.reason, message)" in plugin
+        assert "FREE_TIER_RE.test(message)" in plugin
+
+    def test_fatal_provider_is_first_model_segment(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        assert 'echo "fatal-provider=${fatal_model%%/*}"' in content
+
     def test_empty_filtered_candidates_exit_before_dispatch(self, tmp_path):
         deny_list = tmp_path / "deny-list.txt"
         deny_list.write_text("bad-model\n")

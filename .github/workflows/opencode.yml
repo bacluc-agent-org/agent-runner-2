@@ -656,7 +656,7 @@ jobs:
             {
               echo "fatal-model=${fatal_model}"
               echo "fatal-reason=${reason}"
-              echo "fatal-provider=${fatal_model%/*}"
+              echo "fatal-provider=${fatal_model%%/*}"
               echo "fatal-provider-wide=${fatal_provider_wide}"
               echo "failure_mode=error"
             } >> "$GITHUB_OUTPUT"
