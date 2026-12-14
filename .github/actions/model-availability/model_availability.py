@@ -368,6 +368,30 @@ def fetch_model_ids(endpoint: str, api_key: str | None = None) -> list[str]:
 
 def fetch_openai_oauth_model_ids() -> list[str]:
     """Fetch the account's ChatGPT/Codex model catalog with the standalone OAuth token."""
+    proxy_url = os.environ.get("OPENAI_PROXY_URL")
+    caller_key = os.environ.get("OPENAI_PROXY_CALLER_KEY")
+    if proxy_url and caller_key:
+        request = urllib.request.Request(
+            f"{proxy_url.rstrip('/')}/models",
+            headers={"Authorization": f"Bearer {caller_key}"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                payload = json.loads(response.read().decode())
+            return sorted(
+                {
+                    model["slug"].strip()
+                    for model in payload.get("models", [])
+                    if isinstance(model, dict)
+                    and isinstance(model.get("slug"), str)
+                    and model["slug"].strip()
+                    and model.get("supported_in_api") is not False
+                }
+            )
+        except Exception as e:
+            print(f"warning: failed to discover models from {proxy_url}: {e}", file=sys.stderr)
+            return []
+
     access_token = os.environ.get("OPENAI_ACCESS_TOKEN")
     token_file = os.environ.get("OPENAI_ACCESS_TOKEN_FILE")
     if token_file:
