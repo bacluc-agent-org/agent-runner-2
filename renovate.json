@@ -3,9 +3,13 @@
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^\\.github\\/.*\\.yml$/"],
+      "managerFilePatterns": [
+        "/^\\.github\\/.*\\.yml$/",
+        "/^scripts\\/openai-oauth-proxy\\.ts$/"
+      ],
       "matchStrings": [
-        "npm install --global @opencode/cli@(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+        "npm install --global @opencode/cli@(?<currentValue>\\d+\\.\\d+\\.\\d+)",
+        "OPENCODE_VERSION \\|\\| \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
       ],
       "datasourceTemplate": "npm",
       "depNameTemplate": "@opencode/cli"
