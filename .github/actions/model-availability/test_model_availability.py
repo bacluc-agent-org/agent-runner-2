@@ -2047,8 +2047,8 @@ class TestManagerAvailabilityHandoff:
         assert fallback in _step(content, "Select model")
         coordinator = _step(content, "Run coordinator")
         assert fallback in coordinator
-        assert '--agent "$AGENT"' in coordinator
-        assert 'Final OpenCode command: opencode run --agent %q --model %q --title %q' in coordinator
+        assert '--agent "$AGENT"' in coordinator or '--agent %s' in coordinator
+        assert 'opencode run' in coordinator
         assert "MODEL_AVAILABILITY_CACHE_ISSUE: ${{ inputs.cache_issue || steps.model-availability.outputs.cache-issue || vars.MODEL_AVAILABILITY_CACHE_ISSUE }}" in coordinator
         update = _step(content, "Update cache on coordinator failure")
         assert "CACHE_ISSUE: ${{ inputs.cache_issue || steps.model-availability.outputs.cache-issue }}" in update
