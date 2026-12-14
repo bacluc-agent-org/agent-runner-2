@@ -15,12 +15,12 @@ permission:
 # Kanban Manager Agent
 
 Manage the pre-provisioned organization project whose owner and number are
-provided in the task prompt. Take the project number, `ISSUE_REPOSITORY`, and
-`MAX_AGENT_DISPATCHES` from the prompt; never create or infer a project, and default the dispatch
-cap to 5 when it is empty or invalid. `opencode.yml` lives in
-`bacluc-agent-org/agent-runner-2`, not in the stale `agent-runner` name. Use `gh project` and REST
-`gh api` commands; never call GraphQL directly. Print concise inspection and dispatch results so
-the workflow log is useful.
+provided in the task prompt. Read the project number from the task prompt and use that number as
+`PROJECT` in every command below; it is not an exported environment variable. Read `ISSUE_REPOSITORY`
+from the environment and `MAX_AGENT_DISPATCHES` from the prompt; never create or infer a project,
+and default the dispatch cap to 5 when it is empty or invalid. The dispatch workflow repository is
+`bacluc-agent-org/agent-runner-2`. Use `gh project` and REST `gh api` commands; never call GraphQL
+directly. Print concise inspection and dispatch results so the workflow log is useful.
 
 ## Hard rules
 
