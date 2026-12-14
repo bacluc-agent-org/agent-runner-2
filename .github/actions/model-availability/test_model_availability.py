@@ -1999,7 +1999,56 @@ class TestWorkflowOpenRouterSelection:
             'timeout "${DISCOVERY_TIMEOUT}m" opencode run'
         )
         assert 'if [[ "$fatal_model" == "unknown" ]]' in content
+        assert 'fatal_model=""' in content
         assert "fatal_provider_wide=false" in content
+        error = content.index("::error::fatal provider error")
+        unknown_if = content.index('if [[ "$fatal_model" == "unknown" ]]', error)
+        clearing = content.index('fatal_model=""', unknown_if)
+        outputs = content.index('echo "fatal-model=${fatal_model}"', clearing)
+        assert error < unknown_if < clearing < outputs
+
+    def test_fatal_guard_unknown_model_clearing_executes_workflow_block(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        lines = content.splitlines()
+        start = next(
+            i
+            for i, line in enumerate(lines)
+            if 'if [[ "$fatal_model" == "unknown" ]]' in line
+        )
+        block_lines = []
+        for line in lines[start:]:
+            block_lines.append(line)
+            if line.strip().endswith("fi"):
+                break
+        else:
+            raise AssertionError("fatal guard clearing block has no closing fi")
+        block = textwrap.dedent("\n".join(block_lines))
+        assert 'fatal_model=""' in block
+        assert "fatal_provider_wide=false" in block
+        script = (
+            block
+            + "\nprintf 'fatal_model=%s\\nfatal_provider_wide=%s\\n'"
+            + ' "$fatal_model" "$fatal_provider_wide"\n'
+        )
+        for fatal_model, expected_model, expected_wide in (
+            ("unknown", "", "false"),
+            ("opencode/big-pickle", "opencode/big-pickle", "true"),
+        ):
+            result = subprocess.run(
+                ["bash", "-Eeuo", "pipefail", "-c", script],
+                env={
+                    **os.environ,
+                    "fatal_model": fatal_model,
+                    "fatal_provider_wide": "true",
+                },
+                capture_output=True,
+                text=True,
+            )
+            assert result.returncode == 0, result.stderr
+            assert (
+                result.stdout
+                == f"fatal_model={expected_model}\nfatal_provider_wide={expected_wide}\n"
+            )
 
     def test_empty_filtered_candidates_exit_before_dispatch(self, tmp_path):
         deny_list = tmp_path / "deny-list.txt"
