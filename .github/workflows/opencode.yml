@@ -321,6 +321,7 @@ jobs:
             printf 'Model discovery prompt:\n%s\n' "$discovery_prompt"
             set +e
             configure_openai_model "$fallback_model"
+            export MODEL="$fallback_model"
             discovery_standalone_args=(--standalone)
             timeout "${DISCOVERY_TIMEOUT}m" opencode run "${discovery_standalone_args[@]}" --agent model-discovery --model "$fallback_model" --title "model-discovery" "$discovery_prompt" | tee "$discovery_output"
             discovery_statuses=("${PIPESTATUS[@]}")
@@ -653,6 +654,7 @@ jobs:
             fatal_provider_wide=$(jq -r '.provider_wide == true' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_message=$(jq -r '(.message // empty) | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " ")' "$RUNNER_TEMP/opencode-fatal.json")
             printf '::error::fatal provider error (%s) from model %s: %s\n' "$reason" "$fatal_model" "${fatal_message:-unknown}"
+            if [[ "$fatal_model" == "unknown" ]]; then fatal_model=""; fatal_provider_wide=false; fi
             {
               echo "fatal-model=${fatal_model}"
               echo "fatal-reason=${reason}"

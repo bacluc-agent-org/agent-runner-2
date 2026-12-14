@@ -1200,6 +1200,7 @@ class TestLoadProviderBaseUrls:
 
 class TestProbeModelLogging:
     def test_probe_uses_plugin_safe_environment(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("MODEL", raising=False)
         captured = {}
 
         class FakeResult:
@@ -1216,6 +1217,7 @@ class TestProbeModelLogging:
         assert model_availability.probe_model("opencode/a-free", str(tmp_path))
         assert "--standalone" in captured["args"]
         assert captured["env"]["OPENCODE_CONFIG_CONTENT"] == '{"plugin":[]}'
+        assert captured["env"]["MODEL"] == "opencode/a-free"
 
     def test_failed_openai_probe_logs_diagnostics_without_secrets(self, tmp_path, monkeypatch, capsys):
         probe_dir = tmp_path / "model-probes"
@@ -1989,6 +1991,15 @@ class TestWorkflowOpenRouterSelection:
     def test_fatal_provider_is_first_model_segment(self):
         content = Path(".github/workflows/opencode.yml").read_text()
         assert 'echo "fatal-provider=${fatal_model%%/*}"' in content
+
+    def test_discovery_and_fatal_guard_unknown_model_handling(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        assert 'export MODEL="$fallback_model"' in content
+        assert content.index('export MODEL="$fallback_model"') < content.index(
+            'timeout "${DISCOVERY_TIMEOUT}m" opencode run'
+        )
+        assert 'if [[ "$fatal_model" == "unknown" ]]' in content
+        assert "fatal_provider_wide=false" in content
 
     def test_empty_filtered_candidates_exit_before_dispatch(self, tmp_path):
         deny_list = tmp_path / "deny-list.txt"
