@@ -28,7 +28,13 @@ Dispatch only eligible top backlog work, at most `MAX_AGENT_DISPATCHES` items,
 defaulting to 5 when the variable is empty or invalid. Deduplicate before every
 dispatch against the issue's `agent-running` label, open active pull requests,
 and an existing in-progress run for the issue. Skip dispatch when `agent-running`
-is present or an in-progress run exists. When an open active pull request exists
+is present or an in-progress run exists. Before dispatching, look for an existing
+open pull request linked to the issue in the repository where the work belongs
+(named in the issue or prompt, defaulting to this repository): run
+`gh pr list -R <repo> --state open --limit 100 --json number,url,headRefName,title,body`
+and match the issue number in `headRefName` (e.g. `issue-<number>`) or in the title
+or body as `#<number>`, `<issue-repo>#<number>`, or the full issue URL; if several
+match, use the highest number. When an open active pull request exists
 for the issue, reuse it instead of skipping or opening a new PR: include the PR's
 absolute URL and head branch in the dispatch prompt and instruct the `coordinator`
 to check out that branch, push to it, and update the existing pull request
