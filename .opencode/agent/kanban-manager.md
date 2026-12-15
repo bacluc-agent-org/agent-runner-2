@@ -79,9 +79,6 @@ gh project item-edit --project-id <project-id> --id <item-id> --field-id <field-
   --single-select-option-id <option-id>
 ```
 
-Read an item's current value from the `kanban Status` key of each entry of the `items` array; the
-default `status` key is unrelated.
-
 ## 2. Process in this order
 
 Handle the top item first, in the order `agent review`, `in progress`, `prioritized`, `refined`,
