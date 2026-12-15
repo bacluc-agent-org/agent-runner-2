@@ -1731,14 +1731,6 @@ class TestMainDiscoveryTimeout:
 class TestRefineIssuesExitCode:
     WORKFLOW = Path(__file__).parents[3] / ".github/workflows/refine-issues.yml"
 
-    def test_openai_selection_uses_deny_filtered_models(self):
-        content = self.WORKFLOW.read_text()
-        assignment = "mapfile -t openai_models < <(grep -E '^openai/' \"$available_models_file\" | grep -Ev -f scripts/model-deny-list.txt"
-        assert assignment in content
-        loop_start = content.index("for candidate in \\")
-        loop_end = content.index("done", loop_start)
-        assert '"${openai_models[@]}"' in content[loop_start:loop_end]
-
     @classmethod
     def _completion_tail(cls):
         lines = cls.WORKFLOW.read_text().splitlines()
@@ -1810,177 +1802,41 @@ class TestRefineIssuesNoCandidates:
 
 
 class TestWorkflowOpenRouterSelection:
-    WORKFLOWS = [
-        ".github/workflows/opencode.yml",
-        ".github/workflows/refine-issues.yml",
-    ]
-
-    def test_workflows_select_openrouter_and_exclude_weak_free_models(self):
-        for path in self.WORKFLOWS:
+    def test_workflows_delegate_selection_to_typescript_cli(self):
+        for path, mode in [
+            (".github/workflows/opencode.yml", "coordinator"),
+            (".github/workflows/refine-issues.yml", "refiner"),
+        ]:
             content = Path(path).read_text()
-            assert "openrouter/*)" in content
-            assert '[[ -n "$OPENROUTER_API_KEY" ]]' in content
-            assert "OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}" in content
-            assert "model-deny-list.txt" in content
+            assert "node " in content and "src/cli/select-model.ts" in content
+            assert f"SELECT_MODEL_MODE={mode}" in content
+            assert "grep -Ev" not in content
+            assert "deny_re" not in content
 
-    def test_last_resort_filters_deny_list_before_free_fallback(self):
-        for path in self.WORKFLOWS:
-            content = Path(path).read_text()
-            mapfile = content.index("mapfile -t free_models")
-            give_up = content.rindex("not dispatching.' >&2")
-            if path.endswith("opencode.yml"):
-                filtered = content.index('filtered_models="$(grep -Ev "$deny_re" "$available_models_file")"')
-                assert 'if ((grep_status > 1)); then' in content[filtered:give_up]
-                assert "exit 1" in content[filtered:give_up]
-                assert "${filtered_models%%$'\\n'*}" in content[filtered:give_up]
-            else:
-                filtered = min(
-                    index
-                    for index in (
-                        content.find(
-                            'grep -Ev -f scripts/model-deny-list.txt "$available_models_file"',
-                            mapfile,
-                        ),
-                        content.find(
-                            'grep -Ev -f "$RUNNER_TEMP/agent-runner/scripts/model-deny-list.txt" "$available_models_file"',
-                            mapfile,
-                        ),
-                    )
-                    if index >= 0
-                )
-            assert mapfile < filtered < give_up
-            assert 'head -n1 "$available_models_file"' not in content
-            assert "last resort (deny-listed)" not in content
-
-    def test_grep_error_fails_closed(self, tmp_path):
-        available = tmp_path / "available-models.txt"
-        available.write_text("opencode/big-pickle\n")
-        result = subprocess.run(
-            [
-                "bash",
-                "-Eeuo",
-                "pipefail",
-                "-c",
-                """
-                grep_status=0
-                filtered_models="$(grep -Ev "$deny_re" "$available_models_file")" || grep_status=$?
-                if ((grep_status > 1)); then
-                  printf 'Failed to apply model deny-list; refusing automatic selection.\\n' >&2
-                  exit 1
-                fi
-                fallback_model="${filtered_models%%$'\\n'*}"
-                """,
-                "bash",
-            ],
-            env={**os.environ, "deny_re": "[", "available_models_file": str(available)},
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 1
-        assert "Failed to apply model deny-list" in result.stderr
-
-    def test_coordinator_validates_exact_selected_model(self):
+    def test_coordinator_selects_and_validates_before_dispatch(self):
         content = Path(".github/workflows/opencode.yml").read_text()
-        validation = content.index("- name: Validate selected model")
+        selection = content.index("- name: Select model")
         coordinator = content.index("- name: Run coordinator")
-        assert validation < coordinator
-        assert "probe_model(sys.argv[1]" in content[validation:coordinator]
-
-    def test_explicit_unavailable_model_does_not_fallback(self):
-        content = Path(".github/workflows/opencode.yml").read_text()
-        unavailable = content.index("Explicit model request")
-        fallback = content.index("Model fallback: using", unavailable)
-        assert "exit 1" in content[unavailable:fallback]
-
-    def test_explicit_deny_list_model_does_not_fallback(self):
-        content = Path(".github/workflows/opencode.yml").read_text()
-        denied = content.index('if [[ -n "$requested" ]]', content.index('if grep -Eq "$deny_re"'))
-        fallback = content.index("Model availability: requested", denied)
-        assert '[[ -n "$requested" ]]' in content[denied:fallback]
-        assert "exit 1" in content[denied:fallback]
-
-    def test_big_pickle_is_validated_like_every_other_selected_model(self):
-        content = Path(".github/workflows/opencode.yml").read_text()
-        assert "'opencode/big-pickle'" in content
-        assert content.index("- name: Validate selected model") < content.index(
-            "- name: Run coordinator"
-        )
+        assert selection < coordinator
+        assert "IS_EXPLICIT_REQUEST=true" in content[selection:coordinator]
+        assert "Explicit model" not in content[selection:coordinator]
+        assert "OPENAI_PROXY_URL" in content[selection:coordinator]
 
     def test_model_unavailable_invalidates_exact_cache_entry(self):
         content = Path(".github/workflows/opencode.yml").read_text()
         update = content[content.index("- name: Update cache on coordinator failure") :]
         assert 'if [[ "$FATAL_PROVIDER_WIDE" == true && ( "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ) ]]' in update
         assert "'. + {($model): {\"ok\": false, \"checked\": $checked}}'" in update
-        assert 'fatal_provider_wide=$(jq -r \'.provider_wide == true\'' in content
+        assert "fatal_provider_wide=$(jq -r '.provider_wide == true'" in content
 
-    def test_empty_filtered_candidates_exit_before_dispatch(self, tmp_path):
-        deny_list = tmp_path / "deny-list.txt"
-        deny_list.write_text("bad-model\n")
-        available = tmp_path / "available-models.txt"
-        available.write_text("bad-model\n")
-        result = subprocess.run(
-            [
-                "bash",
-                "-Eeuo",
-                "pipefail",
-                "-c",
-                """
-                selection_model="$(grep -Ev -f "$1" "$2" | head -n1 || true)"
-                if [[ -z "$selection_model" ]]; then
-                  printf '%s\n' 'No model is available; not dispatching.' >&2
-                  exit 1
-                fi
-                """,
-                "bash",
-                str(deny_list),
-                str(available),
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 1
-        assert "not dispatching" in result.stderr
-
-    def test_deny_list_file_exists(self):
-        root = Path(__file__).parents[3]
-        deny_list = root / "scripts/model-deny-list.txt"
-        assert deny_list.is_file()
-        lines = deny_list.read_text().splitlines()
-        assert lines, "deny-list must not be empty"
-        for line in lines:
-            assert line.strip(), "deny-list must not contain blank lines"
-            assert "|" not in line, (
-                "grep -f reads every line as a live pattern; comments must stay pipe-free"
-            )
-
-    def test_deny_list_excludes_known_weak_models_and_keeps_big_pickle(self):
-        root = Path(__file__).parents[3]
-        deny_list = root / "scripts/model-deny-list.txt"
-        weak_models = [
+    def test_deny_list_invariants_are_owned_by_typescript_tests(self):
+        test = Path("src/workflows/select-model.test.ts").read_text()
+        for model in [
+            "openai/gpt-6-luna-preview",
+            "opencode-go-openai-2/gpt-6-luna",
+            "openrouter/recursive/flint-v1.0:free",
             "opencode/nemotron-3-ultra-free",
-            "opencode/muse-spark-1.3-contributor-free",
-            "opencode/ling-3.0-flash-fin-free",
-            "opencode/mimo-v2.5-free",
-            "openrouter/cohere/north-mini-code:free",
-            "openrouter/poolside/laguna-xs-2.1:free",
-            "openrouter/thinkingmachines/inkling:free",
-            "openrouter/dots-studio/dots-3-note-preview:free",
-            "openrouter/nex-agi/nex-n2.5-pro:free",
-            "openrouter/liquid/lfm-2.5:free",
-            "openrouter/inclusionai/ling-3.0-flash-sante:free",
-        ]
-        for model in weak_models:
-            result = subprocess.run(
-                ["grep", "-Ev", "-f", str(deny_list)],
-                input=model,
-                capture_output=True,
-                text=True,
-            )
-            assert result.returncode == 1, f"{model} must be deny-listed"
-        kept = subprocess.run(
-            ["grep", "-Ev", "-f", str(deny_list)],
-            input="opencode/big-pickle",
-            capture_output=True,
-            text=True,
-        )
-        assert kept.returncode == 0, "opencode/big-pickle must be kept"
+            "opencode/big-pickle",
+            "openai/gpt-5.6-luna",
+        ]:
+            assert model in test
