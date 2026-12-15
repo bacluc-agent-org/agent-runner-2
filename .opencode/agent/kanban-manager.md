@@ -44,6 +44,13 @@ When a backlog item is ready for an agent, dispatch the `opencode.yml`
 workflow with the issue number, a precise task prompt, and the
 `coordinator` agent. Dispatch at most `MAX_AGENT_DISPATCHES` items, defaulting
 to 5 when the variable is empty or invalid.
+If the dispatched issue will change .opencode/agent/kanban-manager.md,
+.github/workflows/kanban-manager.yml, or manager, PR-body, or review behavior
+in scripts/progress-reporting.txt, the dispatch prompt must name the observed
+problem, the evidence URL, and the expected effect, and must instruct the
+implementing agent to place the Reason paragraph in its pull request
+description and to answer why-questions in-thread per
+scripts/progress-reporting.txt.
 
 Reconcile stale or duplicate WIP items first, before advancing or dispatching, instead of only
 blocking on them. Re-read each `in progress` and `agent review` issue, its progress comment,
