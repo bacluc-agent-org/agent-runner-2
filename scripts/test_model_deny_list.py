@@ -102,3 +102,39 @@ def test_keeps_gpt_5_6_luna_and_qwen3_8_flash():
         "opencode/qwen3.8-flash",
     ]:
         assert not is_denied(model), f"{model} must be kept"
+
+
+def test_denies_muse_ember_1_1_free_variants():
+    for model in [
+        "opencode/muse-ember-1.1-free",
+        "opencode-go-openai/muse-ember-1.1-free",
+        "opencode-go-openai-2/muse-ember-1.1-free",
+        "opencode-go-anthropic/muse-ember-1.1-free",
+        "opencode-go-anthropic-2/muse-ember-1.1-free",
+    ]:
+        assert is_denied(model), f"{model} must be deny-listed"
+
+
+def test_keeps_openrouter_meta_muse_ember_1_1_free():
+    for model in [
+        "openrouter/meta/muse-ember-1.1:free",
+    ]:
+        assert not is_denied(model), f"{model} must be kept"
+
+
+def test_denies_subq_savant_1_4_free_variants():
+    for model in [
+        "opencode/subq-savant-1.4-free",
+        "opencode-go-openai/subq-savant-1.4-free",
+        "opencode-go-openai-2/subq-savant-1.4-free",
+        "opencode-go-anthropic/subq-savant-1.4-free",
+        "opencode-go-anthropic-2/subq-savant-1.4-free",
+    ]:
+        assert is_denied(model), f"{model} must be deny-listed"
+
+
+def test_denies_tidepool_alpha_free_variants():
+    for model in [
+        "opencode/tidepool-alpha-free",
+    ]:
+        assert is_denied(model), f"{model} must be deny-listed"

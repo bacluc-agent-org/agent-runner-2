@@ -51,3 +51,9 @@
 /deepseek-v4\.1-flash-free
 # flint-40b-free: free-tier balance limit hit in run 47741215204 (FreeUsageLimitError); deny per issue 519.
 /flint-40b-free
+# muse-ember-1.1-free: ok:false in cache issue 49; free usage limit reached (FreeUsageLimitError) in run 49382902239.
+/muse-ember-1\.1-free
+# subq-savant-1.4-free: ok:false in cache issue 49; free usage limit reached in run 49392968589.
+/subq-savant-1\.4-free
+# tidepool-alpha-free: ok:false in cache issue 49.
+/tidepool-alpha-free
