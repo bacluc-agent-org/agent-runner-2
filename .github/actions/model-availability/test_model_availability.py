@@ -1200,6 +1200,7 @@ class TestLoadProviderBaseUrls:
 
 class TestProbeModelLogging:
     def test_probe_uses_plugin_safe_environment(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("MODEL", raising=False)
         captured = {}
 
         class FakeResult:
@@ -1216,6 +1217,7 @@ class TestProbeModelLogging:
         assert model_availability.probe_model("opencode/a-free", str(tmp_path))
         assert "--standalone" in captured["args"]
         assert captured["env"]["OPENCODE_CONFIG_CONTENT"] == '{"plugin":[]}'
+        assert captured["env"]["MODEL"] == "opencode/a-free"
 
     def test_failed_openai_probe_logs_diagnostics_without_secrets(self, tmp_path, monkeypatch, capsys):
         probe_dir = tmp_path / "model-probes"
@@ -1980,6 +1982,73 @@ class TestWorkflowOpenRouterSelection:
         assert 'if [[ "$FATAL_PROVIDER_WIDE" == true && ( "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ) ]]' in update
         assert "'. + {($model): {\"ok\": false, \"checked\": $checked}}'" in update
         assert 'fatal_provider_wide=$(jq -r \'.provider_wide == true\'' in content
+
+    def test_fatal_guard_writes_provider_wide_marker(self):
+        plugin = Path(".opencode/plugin/fatal-error-guard.ts").read_text()
+        assert "provider_wide: isProviderWide(hit.reason, message)" in plugin
+        assert "FREE_TIER_RE.test(message)" in plugin
+
+    def test_fatal_provider_is_first_model_segment(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        assert 'echo "fatal-provider=${fatal_model%%/*}"' in content
+
+    def test_discovery_and_fatal_guard_unknown_model_handling(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        assert 'export MODEL="$fallback_model"' in content
+        assert content.index('export MODEL="$fallback_model"') < content.index(
+            'timeout "${DISCOVERY_TIMEOUT}m" opencode run'
+        )
+        assert 'if [[ "$fatal_model" == "unknown" ]]' in content
+        assert 'fatal_model=""' in content
+        assert "fatal_provider_wide=false" in content
+        error = content.index("::error::fatal provider error")
+        unknown_if = content.index('if [[ "$fatal_model" == "unknown" ]]', error)
+        clearing = content.index('fatal_model=""', unknown_if)
+        outputs = content.index('echo "fatal-model=${fatal_model}"', clearing)
+        assert error < unknown_if < clearing < outputs
+
+    def test_fatal_guard_unknown_model_clearing_executes_workflow_block(self):
+        content = Path(".github/workflows/opencode.yml").read_text()
+        lines = content.splitlines()
+        start = next(
+            i
+            for i, line in enumerate(lines)
+            if 'if [[ "$fatal_model" == "unknown" ]]' in line
+        )
+        block_lines = []
+        for line in lines[start:]:
+            block_lines.append(line)
+            if line.strip().endswith("fi"):
+                break
+        else:
+            raise AssertionError("fatal guard clearing block has no closing fi")
+        block = textwrap.dedent("\n".join(block_lines))
+        assert 'fatal_model=""' in block
+        assert "fatal_provider_wide=false" in block
+        script = (
+            block
+            + "\nprintf 'fatal_model=%s\\nfatal_provider_wide=%s\\n'"
+            + ' "$fatal_model" "$fatal_provider_wide"\n'
+        )
+        for fatal_model, expected_model, expected_wide in (
+            ("unknown", "", "false"),
+            ("opencode/big-pickle", "opencode/big-pickle", "true"),
+        ):
+            result = subprocess.run(
+                ["bash", "-Eeuo", "pipefail", "-c", script],
+                env={
+                    **os.environ,
+                    "fatal_model": fatal_model,
+                    "fatal_provider_wide": "true",
+                },
+                capture_output=True,
+                text=True,
+            )
+            assert result.returncode == 0, result.stderr
+            assert (
+                result.stdout
+                == f"fatal_model={expected_model}\nfatal_provider_wide={expected_wide}\n"
+            )
 
     def test_empty_filtered_candidates_exit_before_dispatch(self, tmp_path):
         deny_list = tmp_path / "deny-list.txt"

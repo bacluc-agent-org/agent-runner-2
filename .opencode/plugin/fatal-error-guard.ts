@@ -37,6 +37,15 @@ export function messageOf(error: unknown): string {
   }
 }
 
+// Free-tier limits are model-scoped; account limits take down the provider.
+const FREE_TIER_RE = /freeusage|free usage limit|free tier|free models work/i;
+
+export function isProviderWide(reason: string, message: string): boolean {
+  return (
+    reason === "auth" || (reason === "balance" && !FREE_TIER_RE.test(message))
+  );
+}
+
 const plugin: Plugin = {
   id: "fatal-error-guard",
   setup(context) {
@@ -65,6 +74,7 @@ const plugin: Plugin = {
           sessionID,
           error: hit.error ?? null,
           message,
+          provider_wide: isProviderWide(hit.reason, message),
           stage: process.env.OPENCODE_FATAL_STAGE ?? "unknown",
           at: new Date().toISOString(),
         };

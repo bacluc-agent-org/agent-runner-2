@@ -47,3 +47,15 @@
 # recursive/flint-v1.0:free: rate limit exceeded in runs 42705855400 and 42699870656.
 /recursive/flint-v1\.0:
 /recursive/flint-v1\.0$
+# deepseek-v4.1-flash-free: deny listed per issue 519.
+/deepseek-v4\.1-flash-free
+# flint-40b-free: free-tier balance limit hit in run 47741215204 (FreeUsageLimitError); deny per issue 519.
+/flint-40b-free
+# flint-v1.1-free: stale ok:true cache, live probe failed in https://github.com/bacluc-agent-org/agent-runner-2/actions/runs/49431640375; refine ECONNRESET/timeout in https://github.com/bacluc-agent-org/agent-runner-2/actions/runs/49431640614.
+/flint-v1\.1-free
+# muse-ember-1.1-free: ok:false in cache issue 49; free usage limit reached (FreeUsageLimitError) in run 49382902239.
+/muse-ember-1\.1-free
+# subq-savant-1.4-free: ok:false in cache issue 49; free usage limit reached in run 49392968589.
+/subq-savant-1\.4-free
+# tidepool-alpha-free: ok:false in cache issue 49.
+/tidepool-alpha-free

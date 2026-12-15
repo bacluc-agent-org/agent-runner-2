@@ -1,3 +1,5 @@
+import os
+import shutil
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
@@ -227,6 +229,86 @@ def test_opencode_discovery_receives_only_allowed_models():
     assert 'discovery_available_models="$(grep -Ev "$deny_re" "$available_models_file" || true)"' in discovery
     assert '"$discovery_available_models"' in discovery
     assert '"$AVAILABLE_MODELS"' not in discovery
+
+
+def test_opencode_denies_explicit_bare_alias_after_resolution():
+    root = Path(__file__).parents[1]
+    opencode = (root / ".github/workflows/opencode.yml").read_text()
+    resolved_selection = opencode[
+        opencode.index('if [[ "$resolution" == available ]]') : opencode.index(
+            "printf '\\n\\n\\n\\n\\n\\n'", opencode.index('if [[ "$resolution" == available ]]')
+        )
+    ]
+
+    assert 'grep -Eq "$deny_re" <<<"$resolved"' in resolved_selection
+    assert '[[ -z "$requested" ]] && grep -Eq "$deny_re" <<<"$resolved"' not in resolved_selection
+    deny_list = (root / "scripts/model-deny-list.txt").read_text()
+    assert "/deepseek-v4\\.1-flash-free" in deny_list
+    assert "/flint-40b-free" in deny_list
+
+
+def test_opencode_keeps_allowed_bare_alias_resolution():
+    root = Path(__file__).parents[1]
+    opencode = (root / ".github/workflows/opencode.yml").read_text()
+
+    assert '"qwen-3.8-flash": "opencode-go-openai/qwen3.8-flash"' in opencode
+    assert 'if [[ "$resolution" == available ]]' in opencode
+    assert 'model="$resolved"' in opencode
+
+
+def test_opencode_executes_alias_resolution_and_deny_fallback():
+    root = Path(__file__).parents[1]
+    workflow = (root / ".github/workflows/opencode.yml").read_text()
+    step_start = workflow.index("      - name: Select model")
+    run_start = workflow.index("        run: |\n", step_start) + len("        run: |\n")
+    step_end = workflow.index("\n      - name:", run_start)
+    script = "\n".join(line[10:] for line in workflow[run_start:step_end].splitlines())
+
+    with TemporaryDirectory() as directory:
+        temp = Path(directory)
+        shutil.copytree(root / "scripts", temp / "agent-runner" / "scripts")
+        script_path = temp / "select-model.sh"
+        script_path.write_text(script)
+
+        def select(requested, available):
+            environment = os.environ.copy()
+            environment.update(
+                {
+                    "MODEL_TEXT": requested,
+                    "MODEL_CHOICE": "auto",
+                    "AVAILABLE_MODELS": "\n".join(available),
+                    "GITHUB_TOKEN": "token",
+                    "BACLUC_AGENT_GITHUB_TOKEN": "token",
+                    "OPENCODE_GO_API_KEY": "go-key",
+                    "OPENCODE_GO_2_API_KEY": "",
+                    "OPENCODE_AUTH_CONTENT": "",
+                    "OPENROUTER_API_KEY": "",
+                    "PROMPT": "test prompt",
+                    "RUNNER_TEMP": str(temp),
+                    "GITHUB_OUTPUT": str(temp / "output"),
+                    "DISCOVERY_TIMEOUT": "1",
+                }
+            )
+            return run(["bash", str(script_path)], capture_output=True, text=True, env=environment)
+
+        denied = select(
+            "deepseek-v4.1-flash-free",
+            [
+                "opencode/deepseek-v4.1-flash-free",
+                "opencode-go-openai/qwen3.8-flash",
+            ],
+        )
+        assert denied.returncode == 0, denied.stderr
+        assert "resolved to deny-listed model" in denied.stdout
+        assert "Chosen model is opencode-go-openai/qwen3.8-flash" in denied.stdout
+
+        allowed = select(
+            "qwen-3.8-flash",
+            ["opencode-go-openai/qwen3.8-flash"],
+        )
+        assert allowed.returncode == 0, allowed.stderr
+        assert "Model availability: requested qwen-3.8-flash is available" in allowed.stdout
+        assert "Chosen model is opencode-go-openai/qwen3.8-flash" in allowed.stdout
 
 
 def test_selection_tail_requires_fast_tool_free_selection():

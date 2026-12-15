@@ -90,6 +90,8 @@ def opencode_env(model_id: str | None = None) -> dict[str, str]:
     env.pop("OPENAI_ACCESS_TOKEN_FILE", None)
     env.pop("OPENAI_REFRESH_TOKEN", None)
     env.pop("OPENCODE_AUTH_CONTENT", None)
+    if model_id:
+        env["MODEL"] = model_id
     config = {"plugin": []}
     proxy_url = os.environ.get("AISIX_PROXY_URL")
     caller_key = os.environ.get("AISIX_CALLER_KEY")

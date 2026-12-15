@@ -1,5 +1,5 @@
 import { classifyEvent } from "../classify.ts";
-import plugin, { messageOf } from "./fatal-error-guard.ts";
+import plugin, { isProviderWide, messageOf } from "./fatal-error-guard.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
@@ -365,6 +365,76 @@ test("plugin setup v2: subscribe captures options.signal, exits on fatal", async
   assert.equal(marker.reason, "balance");
   assert.equal(marker.message, "Insufficient balance");
   assert.equal(marker.sessionID, "s1");
+  assert.equal(marker.provider_wide, true);
+});
+
+test("isProviderWide: account balance and auth are provider-wide", () => {
+  assert.equal(
+    isProviderWide(
+      "balance",
+      "OpenCode Go monthly usage limit reached. Switch to a free model",
+    ),
+    true,
+  );
+  assert.equal(isProviderWide("balance", "Insufficient balance"), true);
+  assert.equal(isProviderWide("auth", "unauthorized"), true);
+});
+
+test("isProviderWide: free-tier and non-provider reasons are model-scoped", () => {
+  assert.equal(
+    isProviderWide(
+      "balance",
+      "Free usage limit reached. Free models work. Switch to a free model",
+    ),
+    false,
+  );
+  assert.equal(isProviderWide("model_unavailable", "model not found"), false);
+  assert.equal(isProviderWide("retry_limit", "still retrying"), false);
+});
+
+test("plugin setup v2: free-tier 402 stays model-scoped", async () => {
+  const tmp = (process.env.RUNNER_TEMP = "/tmp/fatal-guard-test-free");
+  const markerPath = `${tmp}/opencode-fatal.json`;
+  const origExit = process.exit;
+  let exitCode = null;
+  process.exit = function (code) {
+    exitCode = code;
+    throw new Error("exit");
+  };
+  const cleanup = () => {
+    process.exit = origExit;
+  };
+  try {
+    mkdirSync(tmp, { recursive: true });
+    const unsub = plugin.setup({
+      event: {
+        async *subscribe({ signal }) {
+          await Promise.resolve();
+          yield {
+            type: "session.error",
+            data: {
+              error: apiErr(
+                402,
+                "Free usage limit reached. Free models work. Switch to a free model",
+                '{"type":"FreeUsageLimitError"}',
+              ),
+              sessionID: "s-free",
+            },
+          };
+          if (signal.aborted) return;
+        },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    unsub();
+  } catch (e) {
+    // ignore exit throw
+  }
+  cleanup();
+  assert.equal(exitCode, 1);
+  const marker = JSON.parse(readFileSync(markerPath, "utf8"));
+  assert.equal(marker.reason, "balance");
+  assert.equal(marker.provider_wide, false);
 });
 
 test("plugin setup v2: benign event does not exit", async () => {

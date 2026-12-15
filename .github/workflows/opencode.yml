@@ -321,6 +321,7 @@ jobs:
             printf 'Model discovery prompt:\n%s\n' "$discovery_prompt"
             set +e
             configure_openai_model "$fallback_model"
+            export MODEL="$fallback_model"
             discovery_standalone_args=(--standalone)
             timeout "${DISCOVERY_TIMEOUT}m" opencode run "${discovery_standalone_args[@]}" --agent model-discovery --model "$fallback_model" --title "model-discovery" "$discovery_prompt" | tee "$discovery_output"
             discovery_statuses=("${PIPESTATUS[@]}")
@@ -431,7 +432,7 @@ jobs:
           if [[ "$resolution" == available ]]; then
             printf 'Model availability: requested %q is available; resolved model %q\n' "$requested_model" "$resolved"
             model="$resolved"
-            if [[ -z "$requested" ]] && grep -Eq "$deny_re" <<<"$resolved"; then
+            if grep -Eq "$deny_re" <<<"$resolved"; then
               if [[ -n "$fallback_model" ]]; then
                 printf 'Model availability: requested %q resolved to deny-listed model %q; falling back to %q\n' "$requested_model" "$model" "$fallback_model"
                 model="$fallback_model"
@@ -653,10 +654,11 @@ jobs:
             fatal_provider_wide=$(jq -r '.provider_wide == true' "$RUNNER_TEMP/opencode-fatal.json")
             fatal_message=$(jq -r '(.message // empty) | tostring | gsub("%"; "%25") | gsub("[\r\n]+"; " ")' "$RUNNER_TEMP/opencode-fatal.json")
             printf '::error::fatal provider error (%s) from model %s: %s\n' "$reason" "$fatal_model" "${fatal_message:-unknown}"
+            if [[ "$fatal_model" == "unknown" ]]; then fatal_model=""; fatal_provider_wide=false; fi
             {
               echo "fatal-model=${fatal_model}"
               echo "fatal-reason=${reason}"
-              echo "fatal-provider=${fatal_model%/*}"
+              echo "fatal-provider=${fatal_model%%/*}"
               echo "fatal-provider-wide=${fatal_provider_wide}"
               echo "failure_mode=error"
             } >> "$GITHUB_OUTPUT"
