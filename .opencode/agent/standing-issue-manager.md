@@ -95,10 +95,11 @@ Rotation, with a visited set that starts empty for the pass:
 
 1. Inspect the top open item. If it is eligible, continue to section 3.
 2. If it is ineligible and not yet visited: add it to the visited set,
-   print `skip #<n>: <reason>`, move it below the second item with the
-   section 5 mutation (`itemId` = top item `.id`, `afterId` = second
-   item `.id`; if there is no second item, stop and report), re-read
-   the order, and inspect the new top.
+   print `skip #<n>: <reason>`, and move it to the end of the backlog
+   with the section 5 mutation (`itemId` = top item `.id`, `afterId` =
+   current last item `.id`). If it is already the last item (or the
+   only active item), stop and report. Re-read the order and inspect
+   the new top.
 3. Stop when the top is eligible, when the visited set covers every
    fetched active item, or when a move fails (fail closed; print the
    final order and any dispatched URLs). Never revisit an item within
@@ -159,8 +160,8 @@ GraphQL):
 `gh project view "$PROJECT_NUMBER" --owner "$PROJECT_OWNER" --format json --jq .id`.
 Fail closed when the result is empty or does not start with `PVT_`.
 
-- Rotation (section 2): `itemId` = top item `.id`, `afterId` = second
-  item `.id`.
+- Rotation (section 2): `itemId` = ineligible top item `.id`,
+  `afterId` = current last item `.id`.
 - Move-to-end: only after a dispatch exits 0, record the dispatched
   issue URL, re-read the item list, and set `afterId` = the current
   last item's `.id` (if the dispatched item is already last, do not run
