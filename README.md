@@ -39,10 +39,12 @@ anything.
    organization projects and start the implementation.
 4. **The issue is implemented** (right after dispatch). The _coordinator_
    agent checks which AI models are currently available (using a cache so it
-   stays fast), picks a model, and implements the issue. It keeps a single
-   structured progress comment on the issue. When the work changes code, the
-   coordinator pushes the work to its own branch; the workflow pushes
-   `agent-run/<issue-number>-<run-id>` only as a fallback for uncommitted work.
+   stays fast), picks a model, and implements the issue. Mechanical subtasks
+   go to a cheap model; a failed cheap attempt is retried once on the strong
+   model. It keeps a single structured progress comment on the issue. When the
+   work changes code, the coordinator pushes the work to its own branch; the
+   workflow pushes `agent-run/<issue-number>-<run-id>` only as a fallback for
+   uncommitted work.
 5. **A pull request is opened, when code changed.** The coordinator agent opens
    the pull request itself. Its description links the GitHub Actions runs that
    prove the change works.
