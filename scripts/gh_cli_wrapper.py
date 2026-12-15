@@ -101,6 +101,51 @@ def validate_pr_mutation(prefix, args):
         deny(f"PR {args[0]} requires an explicit -R/--repo destination or a github.com PR URL")
 
 
+GRAPHQL_POSITION_MUTATION = "mutation($projectId:ID!,$itemId:ID!,$afterId:ID){updateProjectV2ItemPosition(input:{projectId:$projectId,itemId:$itemId,afterId:$afterId}){clientMutationId}}"
+
+
+def validate_graphql(args):
+    fields = {}
+    method = None
+    endpoints = 0
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg == "graphql":
+            endpoints += 1
+        elif arg in {"-X", "--method"}:
+            if method is not None or index == len(args):
+                deny("only a single POST method is allowed for the guarded GraphQL mutation")
+            method = args[index]
+            index += 1
+            if method != "POST":
+                deny("only a single POST method is allowed for the guarded GraphQL mutation")
+        elif arg == "--method=POST":
+            if method is not None:
+                deny("only a single POST method is allowed for the guarded GraphQL mutation")
+            method = "POST"
+        elif arg in {"-F", "--field"}:
+            if index == len(args):
+                deny("missing value for -F/--field")
+            field = args[index]
+            index += 1
+            key, separator, value = field.partition("=")
+            if not separator or not key or not value or key in fields:
+                deny("guarded GraphQL fields must be unique key=value pairs")
+            fields[key] = value
+        else:
+            deny("direct GraphQL is disabled except the guarded Project V2 position mutation")
+    if endpoints != 1 or method not in {None, "POST"} or set(fields) != {"query", "projectId", "itemId", "afterId"}:
+        deny("direct GraphQL is disabled except the guarded Project V2 position mutation")
+    if "".join(fields["query"].split()) != GRAPHQL_POSITION_MUTATION:
+        deny("direct GraphQL is disabled except the guarded Project V2 position mutation")
+    for name in ("projectId", "itemId", "afterId"):
+        value = fields[name]
+        if value.lower() == "null" or value.startswith("@") or any(char.isspace() or char in "{}" for char in value):
+            deny("guarded GraphQL variable values must be plain non-empty ids")
+
+
 def validate_api(args):
     values = {key: key for key in ("--cache", "-q", "--jq", "-p", "--preview", "-t", "--template")}
     for name, flags in {
@@ -133,7 +178,8 @@ def validate_api(args):
     path, query, _ = endpoint.partition("?")
     path = path.rstrip("/")
     if path.lower() == "graphql":
-        deny("direct GraphQL is disabled; use guarded gh pr create -R or REST instead")
+        validate_graphql(args)
+        return
     if not re.fullmatch(r"[A-Za-z0-9_{}.-]+(?:/[A-Za-z0-9_{}.-]+)*", path) or any(
         part in {".", ".."} for part in path.split("/")
     ):

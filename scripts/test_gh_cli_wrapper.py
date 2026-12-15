@@ -129,6 +129,55 @@ class CliWrapperTest(unittest.TestCase):
         self.call(["api", "graphql", "-XGET"], False)
         self.call(["api", "repos/BacLuc/r/pulls", "-f", "body=--hostname=evil.com", "--hostname=github.com"])
 
+    def test_graphql(self):
+        mutation = "mutation($projectId:ID!,$itemId:ID!,$afterId:ID){updateProjectV2ItemPosition(input:{projectId:$projectId,itemId:$itemId,afterId:$afterId}){clientMutationId}}"
+        fields = ["-F", f"query={mutation}", "-F", "projectId=PVT_project", "-F", "itemId=PVTI_item", "-F", "afterId=PVTI_after"]
+        self.call(["api", "graphql", *fields])
+        pretty = (
+            "mutation( $projectId: ID!, $itemId: ID!, $afterId: ID ) {\n"
+            "  updateProjectV2ItemPosition( input: { projectId: $projectId, itemId: $itemId, afterId: $afterId } ) {\n"
+            "    clientMutationId } }"
+        )
+        self.call(["api", "graphql", "--field", f"query={pretty}", "--field", "afterId=PVTI_after",
+                   "--field", "itemId=PVTI_item", "--field", "projectId=PVT_project"])
+        for method in (["-X", "POST"], ["--method", "POST"], ["--method=POST"]):
+            self.call(["api", "graphql", *method, *fields])
+        for argv in (
+            ["api", "graphql", "-f", f"query={mutation}", *fields[2:]],
+            ["api", "graphql", f"-Fquery={mutation}", *fields[2:]],
+            ["api", "graphql", "--field=query=" + mutation, *fields[2:]],
+            ["api", "graphql", "-F", "query=query{viewer{login}}", *fields[2:]],
+            ["api", "graphql", "-F", f"query={mutation.replace('ItemPosition', 'ItemPosition2')}", *fields[2:]],
+            ["api", "graphql", "-F", f"query=#comment\n{mutation}", *fields[2:]],
+            ["api", "graphql", "-F", f"query={mutation}", "-F", "variables.projectId=PVT_project", *fields[4:]],
+            ["api", "graphql", *fields, "-F", "projectId=PVT_other"],
+            ["api", "graphql", *fields, "-F", "extra=1"],
+            ["api", "graphql", *fields[:-2]],
+            ["api", "graphql", *fields, "-F"],
+            ["api", "graphql", "-X", "GET", *fields],
+            ["api", "graphql", "-XGET", *fields],
+            ["api", "graphql", "-XPOST", *fields],
+            ["api", "graphql", "-X=POST", *fields],
+            ["api", "graphql", "--method=GET", *fields],
+            ["api", "graphql", "-X", "POST", "-X", "POST", *fields],
+            ["api", "graphql"],
+            ["api", "graphql", "-X", "POST"],
+            ["api", "graphql", "--input", "-", *fields],
+            ["api", "graphql", "--input=-", *fields],
+            ["api", "graphql", *fields, "graphql"],
+            ["api", "graphql", *fields, "extra"],
+        ):
+            self.call(argv, False)
+        for bad in ("", "null", "Null", "PVT x", "@file", "@-", "{owner}", "PVT_{owner}"):
+            self.call(["api", "graphql", "-F", f"query={mutation}", "-F", f"projectId={bad}",
+                       "-F", "itemId=PVTI_item", "-F", "afterId=PVTI_after"], False)
+        for endpoint in ("/graphql", "https://api.github.com/graphql", "GraphQL", "graphql2", "graphql?x=1"):
+            self.call(["api", endpoint, *fields], False)
+        for extra in (["--jq", ".id"], ["--paginate"], ["-t", "x"], ["--template", "x"], ["--cache", "1"],
+                      ["--hostname", "github.com"], ["--hostname=github.com"],
+                      ["-H", "Accept: application/vnd.github+json"], ["--include"], ["--unknown"], ["--"]):
+            self.call(["api", "graphql", *fields, *extra], False)
+
     def test_revert(self):
         for argv in (
             ["pr", "revert", "123", "-R", "ecamp/ecamp3", "--title", "Revert change", "--body", "Revert change"],

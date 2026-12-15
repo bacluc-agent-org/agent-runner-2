@@ -133,15 +133,27 @@ The installer saves the real CLI's absolute path before changing PATH.
   `--input`. Ambiguous options, noncanonical paths and routing overrides fail
   closed. Ordinary REST reads, issue comments, PATCH, forks and dispatches remain
   available; accepted calls preserve arguments, stdin, output and exit status.
-- Direct `gh api graphql`, configured alias execution, alias management and
-  extension commands are denied. Use builtin CLI commands or canonical REST
-  endpoints instead. Unknown builtin commands/options on guarded routes require
+- Direct `gh api graphql` is denied, except the single guarded Project V2
+  position mutation the standing-issue manager uses to rotate backlog
+  items and move a dispatched item to the end. It is accepted only as
+  `POST` with separate `-F`/`--field` fields named exactly `query`,
+  `projectId`, `itemId` and `afterId`, with no duplicates, `--input`,
+  raw `-f`, headers, `--jq`, pagination, templates, cache/hostname
+  overrides or other flags. The whitespace-normalized `query` must equal
+  `mutation($projectId:ID!,$itemId:ID!,$afterId:ID){updateProjectV2ItemPosition(input:{projectId:$projectId,itemId:$itemId,afterId:$afterId}){clientMutationId}}`
+  exactly, and each variable value must be a plain non-empty id (no
+  whitespace, `null`, leading `@`, or `{`/`}`). Every other GraphQL
+  operation is denied; get the project node id with builtin
+  `gh project view` instead.
+- Configured alias execution, alias management and extension commands
+  are denied. Use builtin CLI commands or canonical REST endpoints
+  instead. Unknown builtin commands/options on guarded routes require
   review before adding support; this is not a complete CLI parser.
 
 This is an accidental-misrouting guardrail, **not a sandbox or universal PR
 prevention**. An absolute executable path, direct HTTP, changing PATH or changing
 the wrapper can bypass it. CLI builtin commands may internally use GraphQL;
-only direct `gh api graphql` is denied.
+only direct `gh api graphql` besides the guarded position mutation above is denied.
 
 Regression tests use a fake backend and never create forbidden PRs. Run
 `python3 -m unittest discover -s scripts -p test_gh_cli_wrapper.py` locally. The
