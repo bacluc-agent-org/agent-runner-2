@@ -56,6 +56,26 @@ def verify_installed():
             assert result.returncode != 0, denied
             assert "gh cli wrapper:" in result.stderr, denied
             assert not log.exists(), denied
+        forwarded = ["api", "repos/ecamp/ecamp3/forks", "-XPOST"]
+        result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *forwarded],
+                                cwd=directory, env=env, input="", capture_output=True, text=True)
+        assert result.returncode == 23, result.stderr
+        assert json.loads(result.stdout) == {"argv": forwarded, "stdin": ""}
+        assert result.stderr == "backend stderr\n"
+        assert log.read_text().splitlines() == [json.dumps(forwarded)]
+        print("Installed wrapper probe: api repos/ecamp/ecamp3/forks -XPOST — FORWARDED")
+        log.unlink()
+        for denied in (
+            ["api", "repos/ecamp/ecamp3/forks", "-XPOST", "-forganization=outsider-org"],
+            ["issue", "comment", "1", "-R", "ecamp/ecamp3", "--body", "x"],
+        ):
+            result = subprocess.run(["bash", "-c", 'exec gh "$@"', "test", *denied],
+                                    cwd=directory, env=env, capture_output=True, text=True)
+            assert result.returncode != 0, denied
+            assert "gh cli wrapper:" in result.stderr, denied
+            assert not log.exists(), denied
+            probe = " ".join(denied)
+            print(f"Installed wrapper probe: {probe} — DENIED")
     print("Installed composite wrapper: forwarding and historical denial passed")
 
 
@@ -129,6 +149,30 @@ class CliWrapperTest(unittest.TestCase):
         self.call(["api", "graphql", "-XGET"], False)
         self.call(["api", "repos/BacLuc/r/pulls", "-f", "body=--hostname=evil.com", "--hostname=github.com"])
 
+    def test_api_forks_destination_denied(self):
+        endpoint = "repos/ecamp/ecamp3/forks"
+        for argv in (
+            ["api", endpoint, "-XPOST", "-forganization=outsider-org"],
+            ["api", endpoint, "-XPOST", "-Forganization=evil-org"],
+            ["api", endpoint, "-XPOST", "--field=organization=outsider-org"],
+            ["api", endpoint, "-XPOST", "--field=Organization=evil"],
+            ["api", endpoint, "-XPOST", "-forganization=BacLuc", "-forganization=outsider-org"],
+            ["api", endpoint, "-XPOST", "-forganization="],
+            ["api", endpoint, "-XPOST", "--input", "-"],
+        ):
+            self.call(argv, False)
+
+    def test_api_forks_destination_allowed(self):
+        endpoint = "repos/ecamp/ecamp3/forks"
+        for argv in (
+            ["api", endpoint, "-XPOST"],
+            ["api", endpoint, "-XPOST", "-forganization=BacLuc"],
+            ["api", endpoint, "-XPOST", "-F", "organization=BacLuc"],
+            ["api", endpoint, "-XPOST", "-forganization=bacluc-agent-org"],
+            ["api", endpoint, "-XPOST", "-forganization=BaClUc-AgEnT"],
+        ):
+            self.call(argv)
+
     def test_revert(self):
         for argv in (
             ["pr", "revert", "123", "-R", "ecamp/ecamp3", "--title", "Revert change", "--body", "Revert change"],
@@ -169,16 +213,17 @@ class CliWrapperTest(unittest.TestCase):
             self.call(argv)
 
     def test_other_calls_and_aliases(self):
-        for argv in (["issue", "comment", "234", "-R", "outsider/r", "--body", "pr create"],
-                     ["pr", "view", "10800", "-R", "ecamp/ecamp3"], ["search", "issues", "test"],
+        for argv in (["pr", "view", "10800", "-R", "ecamp/ecamp3"], ["search", "issues", "test"],
                      ["repo", "fork", "ecamp/ecamp3", "--org", "bacluc-agent"],
-                     ["workflow", "run", "ci.yml", "--ref", "issue-234"],
-                      ["api", "repos/BacLuc/r/issues/1/comments", "-fbody=test"],
-                      ["api", "repos/BacLuc/r/issues/comments/1", "-XPATCH", "-fbody=test"],
-                      ["api", "repos/ecamp/ecamp3/forks", "-XPOST"],
-                     ["api", "search/issues", "-XGET", "-fq=repo:ecamp/ecamp3"],
-                     ["api", "repos/ecamp/ecamp3/actions/workflows/ci.yml/dispatches", "-fref=main"]):
+                     ["api", "repos/BacLuc/r/issues/1/comments", "-fbody=test"],
+                     ["api", "repos/BacLuc/r/issues/comments/1", "-XPATCH", "-fbody=test"],
+                     ["api", "repos/ecamp/ecamp3/forks", "-XPOST"],
+                     ["api", "search/issues", "-XGET", "-fq=repo:ecamp/ecamp3"]):
             self.call(argv, TEST_STATUS="17")
+        for argv in (["issue", "comment", "234", "-R", "outsider/r", "--body", "pr create"],
+                     ["workflow", "run", "ci.yml", "--ref", "issue-234"],
+                     ["api", "repos/ecamp/ecamp3/actions/workflows/ci.yml/dispatches", "-fref=main"]):
+            self.call(argv, False)
         for argv in (
             ["api", "repos/ecamp/ecamp3/issues/1/comments", "-XPOST", "-fbody=test"],
             ["api", "repos/ecamp/ecamp3/git/refs", "-XPOST", "-fref=refs/heads/x"],
@@ -192,10 +237,111 @@ class CliWrapperTest(unittest.TestCase):
         self.call(["pr", "view"], False, TEST_ALIAS_STATUS="1")
         self.call(["pr", "view"], TEST_ALIASES="co: pr checkout\n")
 
+    def test_issue_mutations_require_owned_repositories(self):
+        for argv in (
+            ["issue", "create"],
+            ["issue", "create", "--repo", ""],
+            ["issue", "create", "--type", "BacLuc/r"],
+            ["issue", "create", "-R", "outsider/r"],
+            ["issue", "comment", "1", "-Routsider/r", "--body", "x"],
+            ["issue", "edit", "1", "--repo=outsider/r"],
+            ["issue", "comment", "https://github.com/outsider/r/issues/1", "--body", "x"],
+            ["issue", "comment", "https://github.com.evil.tld/outsider/r/issues/1", "--body", "x", "-R", "BacLuc/r"],
+            ["issue", "transfer", "1", "BacLuc-evil/r", "-R", "BacLuc/source"],
+            ["issue", "unexpected"],
+        ):
+            self.call(argv, False)
+        self.call(["issue", "create"], False, GH_REPO="BacLuc/r")
+        for owner in ("BacLuc", "BaClUc-AgEnT", "bacluc-agent-org"):
+            self.call(["issue", "create", "-R", f"{owner}/r"])
+            self.call(["issue", "comment", "https://github.com/{}/r/issues/1".format(owner), "--body", "x"])
+        self.call(["issue", "list", "-R", "outsider/r"])
+        self.call(["issue", "view", "1", "-R", "outsider/r"])
+        self.call(["issue", "transfer", "1", "BacLuc/destination", "-R", "BacLuc/source"])
+
+    def test_other_family_mutations_require_owned_selectors(self):
+        for argv in (
+            ["repo", "fork", "outsider/r", "--org", "outsider"],
+            ["repo", "delete", "outsider/r"],
+            ["repo", "archive", "outsider/r"],
+            ["repo", "rename", "new-name", "-R", "outsider/r"],
+            ["repo", "edit", "-Routsider/r"],
+            ["repo", "create", "name", "--org", "outsider"],
+            ["repo", "create", "name", "--org", "bacluc-agent", "--template", "not-a-repo"],
+            ["repo", "create", "name", "--org", "bacluc-agent", "-p", "not-a-repo"],
+            ["repo", "fork", "https://evil.example/outsider/r", "--org", "bacluc-agent"],
+            ["workflow", "run", "ci.yml", "-R", "outsider/r"],
+            ["workflow", "enable", "ci.yml", "--repo=outsider/r"],
+            ["workflow", "disable", "ci.yml", "-R", "outsider/r"],
+            ["discussion", "create", "-R", "outsider/r"],
+            ["discussion", "comment", "1", "-R", "outsider/r"],
+            ["label", "create", "bug", "-R", "outsider/r"],
+            ["label", "clone", "outsider/r", "BacLuc/r"],
+            ["label", "clone", "outsider/r", "-R", "BacLuc/destination"],
+            ["release", "create", "v1", "-R", "outsider/r"],
+            ["release", "upload", "v1", "file.zip", "--repo", "outsider/r"],
+            ["secret", "set", "TOKEN", "-R", "outsider/r"],
+            ["secret", "delete", "TOKEN", "-o", "outsider"],
+            ["secret", "set", "TOKEN"],
+            ["variable", "set", "KEY", "-R", "outsider/r"],
+            ["variable", "delete", "KEY", "--org", "outsider"],
+            ["variable", "set", "KEY"],
+            ["ruleset", "create", "--repo", "outsider/r"],
+            ["project", "create", "--owner", "outsider"],
+            ["api", "repos/outsider/r/actions/workflows/ci.yml/dispatches", "-fref=main"],
+            ["repo", "unexpected"], ["workflow", "unexpected"], ["discussion", "unexpected"],
+            ["label", "unexpected"], ["release", "unexpected"], ["secret", "unexpected"],
+            ["variable", "unexpected"], ["project", "unexpected"],
+        ):
+            self.call(argv, False)
+        for owner in ("BacLuc", "BaClUc-AgEnT", "bacluc-agent-org"):
+            repo = f"{owner}/r"
+            for argv in (
+                ["repo", "delete", "-R", repo], ["workflow", "run", "ci.yml", "-R", repo],
+                ["workflow", "enable", "ci.yml", "-R", repo],
+                ["discussion", "create", "-R", repo], ["discussion", "comment", "1", "-R", repo],
+                ["label", "create", "bug", "-R", repo], ["release", "create", "v1", "-R", repo],
+                ["release", "upload", "v1", "file.zip", "-R", repo],
+                ["secret", "set", "TOKEN", "-R", repo], ["secret", "delete", "TOKEN", "-R", repo],
+                ["variable", "set", "KEY", "-R", repo], ["variable", "delete", "KEY", "-R", repo],
+                ["label", "clone", f"{owner}/source", f"{owner}/target"],
+                ["label", "clone", f"{owner}/source", "-R", f"{owner}/target"],
+                ["repo", "create", f"{owner}/created"],
+            ):
+                self.call(argv)
+            self.call(["api", f"repos/{repo}/actions/workflows/ci.yml/dispatches", "-fref=main"])
+        self.call(["repo", "fork", "outsider/r", "--org", "bacluc-agent"])
+        self.call(["secret", "set", "TOKEN", "-u", "some-user"])
+        self.call(["variable", "delete", "KEY", "--user", "some-user"])
+        self.call(["project", "create", "--owner", "@me"])
+        self.call(["project", "create", "--owner", "BacLuc"])
+        self.call(["secret", "set", "TOKEN", "-o", "BaClUc-AgEnT"])
+        self.call(["variable", "delete", "KEY", "--org", "bacluc-agent-org"])
+        self.call(["repo", "create", "created", "--org", "bacluc-agent", "--template", "outsider/template"])
+        self.call(["repo", "create", "created", "--org", "bacluc-agent", "-p", "outsider/template"])
+        self.call(["project", "link", "1", "--owner", "BacLuc", "-R", "BacLuc/r"])
+        self.call(["project", "unlink", "1", "--owner", "@me", "-R", "bacluc-agent/r"])
+        for argv in (
+            ["repo", "view", "outsider/r"], ["workflow", "list", "-R", "outsider/r"],
+            ["workflow", "view", "ci.yml", "-R", "outsider/r"],
+            ["discussion", "list", "-R", "outsider/r"], ["discussion", "view", "1", "-R", "outsider/r"],
+            ["label", "list", "-R", "outsider/r"], ["release", "list", "-R", "outsider/r"],
+            ["release", "view", "v1", "-R", "outsider/r"], ["secret", "list", "-R", "outsider/r"],
+            ["variable", "list", "-R", "outsider/r"], ["project", "list", "--owner", "outsider"],
+            ["api", "repos/outsider/r/actions/workflows/ci.yml/dispatches", "-XGET"],
+        ):
+            self.call(argv)
+
     def test_subsequent_step_probe(self):
         result = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--verify-installed"],
                                 env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+        for verdict in (
+            "Installed wrapper probe: api repos/ecamp/ecamp3/forks -XPOST — FORWARDED",
+            "Installed wrapper probe: api repos/ecamp/ecamp3/forks -XPOST -forganization=outsider-org — DENIED",
+            "Installed wrapper probe: issue comment 1 -R ecamp/ecamp3 --body x — DENIED",
+        ):
+            self.assertIn(verdict, result.stdout)
 
     def test_installer_recursion_and_missing_backend(self):
         result = subprocess.run(["bash", str(ROOT / "scripts/install-gh-cli-wrapper.sh")],
