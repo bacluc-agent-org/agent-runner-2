@@ -17,6 +17,12 @@ Push a branch and open a pull request only when the task changes code, and recor
 
 Do not create generated Markdown report, evidence, or analysis files in the repository. For target-issue runs, put reports and verification evidence in the single issue progress comment; for no-target runs, put results in run output. Genuine tracked documentation changes remain allowed when they are actually requested. Do not use `.prettierignore` (or any broad Markdown glob) to hide generated reports; tracked Markdown files such as `README.md` and `AGENTS.md` must stay format-checked.
 
+## Prevention
+
+If a dispatched agent reports it cannot complete the task on the existing branch, or the branch history no longer represents the intended change, close the stalled PR and start a new one from the repository's default base instead of continuing to patch the unusable branch.
+
+If you cannot do it, just close the PR and start a new one from the main branch.
+
 ## Testing
 
 ALL PULL REQUEST DESCRIPTIONS HAVE TO CONTAIN LINKS TO ACTION RUNS WITH THE PROBLEMS THEY FIX IF THEY FIX A BUG.
