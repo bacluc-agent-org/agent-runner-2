@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,34 @@ def _row(run_url: str, model: str, summary: str, result: str, failure_reason: st
     return "| " + " | ".join(cells) + " |"
 
 
+def _canonical_slug(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value):
+        raise ValueError(f"invalid repository slug: {value}")
+    return value.lower()
+
+
+def _identity_metadata(args: argparse.Namespace) -> str:
+    fields = []
+    if args.repository:
+        fields.append(f"repository={_canonical_slug(args.repository)}")
+    if args.issue_identity:
+        if not args.issue_identity.isdigit():
+            raise ValueError(f"invalid issue identity: {args.issue_identity}")
+        fields.append(f"issue={args.issue_identity}")
+    if args.branch:
+        if not re.fullmatch(r"[A-Za-z0-9._/-]+", args.branch) or ".." in args.branch:
+            raise ValueError(f"invalid branch identity: {args.branch}")
+        fields.append(f"branch={args.branch}")
+    if args.commit:
+        if not re.fullmatch(r"[0-9a-f]{7,40}", args.commit):
+            raise ValueError(f"invalid commit identity: {args.commit}")
+        fields.append(f"commit={args.commit}")
+    if args.pushed_slugs:
+        slugs = sorted({_canonical_slug(slug) for slug in args.pushed_slugs.split() if slug})
+        fields.append(f"pushed-repositories={','.join(slugs)}")
+    return "; ".join(fields)
+
+
 def _is_data_row(line: str) -> bool:
     return line.startswith("| ") and not line.startswith("| Run") and not set(line) <= set("| -")
 
@@ -52,11 +81,70 @@ def upsert_row(lines: list[str], row: str) -> None:
     while end < len(lines) and lines[end].startswith("|"):
         end += 1
     run_url = _cell(row.removeprefix("| ").split(" | ")[0])
-    for index in range(start, end):
-        if _cell(lines[index].removeprefix("| ").split(" | ")[0]) == run_url:
-            lines[index] = row
-            return
+    matching = [index for index in range(start, end) if _cell(lines[index].removeprefix("| ").split(" | ")[0]) == run_url]
+    if matching:
+        lines[matching[0]] = row
+        for index in reversed(matching[1:]):
+            del lines[index]
+        return
     lines.insert(end, row)
+
+
+def recovery_context(body: str, current_run_url: str = "") -> dict:
+    """Return the latest interrupted run metadata from the canonical progress body."""
+    lines = body.splitlines()
+    header = next((index for index, line in enumerate(lines) if line.startswith("| Run")), None)
+    rows = []
+    if header is not None:
+        for line in lines[header + 2 :]:
+            if not line.startswith("|"):
+                break
+            cells = [cell.strip() for cell in line.removeprefix("| ").removesuffix(" |").split(" | ")]
+            if len(cells) == 5:
+                rows.append(cells)
+    interrupted = {"timeout", "cancellation", "signal-143", "runner-loss", "provider", "resource", "application", "unknown"}
+    for run_url, _model, summary, _result, reason in reversed(rows):
+        if current_run_url and run_url == current_run_url:
+            continue
+        match = re.search(r"classification=([a-z0-9-]+)", reason)
+        if not match or match.group(1) not in interrupted:
+            return {}
+        original = re.search(r"original run=(https://[^;\s]+)", reason)
+        identity = dict(re.findall(r"(?:^|; )([a-z-]+)=([^;]+)", reason))
+        required = {"repository", "issue", "branch", "commit"}
+        if not required <= identity.keys() or not original:
+            return {}
+        try:
+            repository = _canonical_slug(identity["repository"])
+            if not identity["issue"].isdigit():
+                return {}
+            branch = identity["branch"]
+            if not re.fullmatch(r"[A-Za-z0-9._/-]+", branch) or ".." in branch:
+                return {}
+            commit = identity["commit"]
+            if not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+                return {}
+        except ValueError:
+            return {}
+        pushed = identity.get("pushed-repositories", repository).split(",")
+        try:
+            repositories = sorted({_canonical_slug(slug) for slug in pushed if slug})
+        except ValueError:
+            return {}
+        start = next((i for i, line in enumerate(lines) if line == "### Open PR"), len(lines))
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("### ")), len(lines))
+        prs = re.findall(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/\d+", "\n".join(lines[start:end]))
+        return {
+            "classification": match.group(1),
+            "original_run_url": original.group(1) if original else run_url,
+            "repository": repository,
+            "issue": identity["issue"],
+            "branch": branch,
+            "commit": commit,
+            "repositories": repositories,
+            "pull_requests": list(dict.fromkeys(prs)),
+        }
+    return {}
 
 
 def set_open_pr(lines: list[str], pr_urls: list[str]) -> None:
@@ -155,8 +243,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-summary", default="")
     parser.add_argument("--result", default="")
     parser.add_argument("--failure-reason", default="")
+    parser.add_argument("--classification", default="")
+    parser.add_argument("--original-run-url", default="")
+    parser.add_argument("--repository", default="")
+    parser.add_argument("--issue-identity", default="")
+    parser.add_argument("--branch", default="")
+    parser.add_argument("--commit", default="")
+    parser.add_argument("--pushed-slugs", default="")
     parser.add_argument("--pr-url", default="")
-    parser.add_argument("--mode", choices=("ensure", "finish"), required=True)
+    parser.add_argument("--mode", choices=("ensure", "finish", "recovery"), required=True)
     parser.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT", ""))
     args = parser.parse_args(argv)
 
@@ -171,8 +266,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         comment = find_comment(args.issue, args.repo)
-        if args.mode == "ensure" and comment is not None:
-            write_outputs(args.github_output, comment)
+        if args.mode == "recovery":
+            print(json.dumps(recovery_context((comment or {}).get("body", ""), args.run_url), sort_keys=True))
             return 0
         if comment is None:
             lines = template
@@ -183,9 +278,18 @@ def main(argv: list[str] | None = None) -> int:
                 )
         else:
             lines = (comment.get("body") or "").split("\n")
-        upsert_row(
-            lines, _row(args.run_url, args.model, args.run_summary, args.result, args.failure_reason)
-        )
+        failure_reason = args.failure_reason
+        metadata = []
+        if args.classification:
+            metadata.append(f"classification={args.classification}")
+        if args.original_run_url:
+            metadata.append(f"original run={args.original_run_url}")
+        identity = _identity_metadata(args)
+        if identity:
+            metadata.append(identity)
+        if metadata:
+            failure_reason = "; ".join(filter(None, [failure_reason, "; ".join(metadata)]))
+        upsert_row(lines, _row(args.run_url, args.model, args.run_summary, args.result, failure_reason))
         if args.mode == "finish":
             set_open_pr(lines, args.pr_url.split())
         comment = send_comment(
