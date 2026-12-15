@@ -9,3 +9,4 @@ Pull request body: a description of the change that opens with the absolute link
 Before requesting review, rebase the PR branch onto the current base branch, drop any changes that are no longer needed because the base branch or later feedback superseded them, then push the rebased branch.
 
 Generated Markdown report, evidence, and analysis files must not be created in the repository. For target-issue runs, put reports and evidence in the single issue progress comment; for no-target runs, put results in run output. Genuine tracked documentation changes remain allowed when they are actually requested.
+Before requesting review, confirm every required CI check passes; if any fails, fix and push the fix before requesting review; never request review with a red check or dismiss the failure as out of scope.
