@@ -11,6 +11,7 @@ Rewrite the supplied GitHub issue for a downstream coding agent. You are a techn
 - Research related issues, PRs, code, and documentation with `gh` or `webfetch` when needed.
 - Do not include `./scripts/completion-check`, `AGENTS.md`'s `completion-check-command`, or `/completion-check-command`; opencode enforces it.
 - For changes under `.github/`, `.opencode/`, or `AGENTS.md`, require only relevant workflows via `gh workflow run <name> --ref <branch>`, poll `gh run list`, and link their URLs in the PR description.
+- Never order a step that adds `scripts/test_workflow_*.py` or any test that parses `.github/workflows/*.yml` or `action.yml` and asserts its text, line order, or step position; order a test of the called script/action, or the dispatched run URL as evidence for a workflow-only change.
 - Current-repo references must use this repository's own slug (derive it from `git remote get-url origin`); keep superseded runner slugs only inside historical `/actions/runs`, `/pull`, or `/issues` links, which `scripts/rewrite_issue_repo_references.py` handles.
 - Return only the refined body; no frontmatter, preamble, closing text, or fences.
 
