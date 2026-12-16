@@ -1993,7 +1993,7 @@ KANBAN_MANAGER = ROOT / ".github/workflows/kanban-manager.yml"
 STANDING_MANAGER = ROOT / ".github/workflows/standing-issue-manager.yml"
 KANBAN_MANAGER_AGENT = ROOT / ".opencode/agent/kanban-manager.md"
 STANDING_MANAGER_AGENT = ROOT / ".opencode/agent/standing-issue-manager.md"
-AVAILABILITY_HANDOFF_CMD = 'gh workflow run opencode.yml -R "$GITHUB_REPOSITORY" -f available_models="$AVAILABLE_MODELS" -f cache_issue="$MODEL_AVAILABILITY_CACHE_ISSUE"'
+AVAILABILITY_HANDOFF_CMD = 'gh workflow run opencode.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f available_models="$AVAILABLE_MODELS" -f cache_issue="$MODEL_AVAILABILITY_CACHE_ISSUE"'
 
 
 def _step(content, name):
