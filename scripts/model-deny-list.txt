@@ -9,7 +9,7 @@
 # another model: https://github.com/bacluc-agent/agent-todo/issues/49
 # Background: model-discovery.md, provision-machines devel branch.
 # nemotron-3-ultra-free: retry_limit as coordinator in run 36243361343.
-/nemotron-
+/nemotron-3-ultra
 # muse-spark-1.3-contributor-free: ok:false in cache issue 49.
 /muse-spark-
 # ling-3.0-flash-fin-free: fails as coordinator despite passing the probe.
