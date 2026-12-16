@@ -28,7 +28,8 @@ def test_workflows_can_choose_verified_openai_oauth_models():
     assert 'opencode run "${coordinator_standalone_args[@]}" --agent "$AGENT"' in opencode
     assert "coordinator_standalone_args=(--standalone)" in opencode
     assert "export OPENCODE_DB=" not in opencode
-    assert "unset OPENAI_ACCESS_TOKEN OPENAI_REFRESH_TOKEN OPENCODE_AUTH_CONTENT" in opencode
+    assert "unset OPENAI_ACCESS_TOKEN OPENAI_REFRESH_TOKEN" in opencode
+    assert "OPENCODE_AUTH_CONTENT" not in opencode
     assert "baseURL:$baseURL,apiKey:$apiKey" in opencode
     oauth_selection = opencode[opencode.index('if [[ "$model" == openai/* ]] && [[ -n') :]
     assert oauth_selection.index('configure_openai_model "$model"') < oauth_selection.index(

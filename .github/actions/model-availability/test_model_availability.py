@@ -1470,6 +1470,7 @@ class TestModelAvailabilityAction:
         assert "CHATGPT_REFRESH_TOKEN" not in setup
         assert "grep -Em1 '^http://127\\.0\\.0\\.1:[0-9]+$'" in setup
         assert "~/.local/share/opencode/auth.json" not in setup
+        assert "OPENCODE_AUTH_CONTENT" not in setup
         action = Path(__file__).with_name("action.yml").read_text()
         assert "OPENCODE_AUTH_CONTENT" not in action
         assert "auth.json" not in action
