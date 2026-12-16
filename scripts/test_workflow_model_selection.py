@@ -20,6 +20,7 @@ def test_workflows_can_choose_verified_openai_oauth_models():
     assert "mapfile -t openai_models < <(grep -E '^openai/'" in opencode
     assert '"${openai_models[@]}"' in opencode
     assert "openai/*)" in opencode
+    assert '[[ -z "${OPENAI_PROXY_URL:-}" || -z "${OPENAI_PROXY_CALLER_KEY:-}" ]]' in opencode
     assert "--agent model-discovery" in opencode
     assert 'configure_openai_model "$fallback_model"' in opencode
     assert 'configure_openai_model "$model"' in opencode

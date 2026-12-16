@@ -264,8 +264,7 @@ jobs:
                 [[ -n "$OPENROUTER_API_KEY" ]] || continue
                 ;;
               openai/*)
-                if [[ ! -s "$HOME/.local/share/opencode/auth.json" ]] \
-                  || ! jq -e '.openai.type == "oauth" and .openai.access != "" and .openai.refresh != ""' "$HOME/.local/share/opencode/auth.json" >/dev/null; then
+                if [[ -z "${OPENAI_PROXY_URL:-}" || -z "${OPENAI_PROXY_CALLER_KEY:-}" ]]; then
                   continue
                 fi
                 ;;
