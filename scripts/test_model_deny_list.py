@@ -78,3 +78,20 @@ def test_denies_recursive_flint_v1_0_and_keeps_neighboring_models():
         "openrouter/other/flint-v1.0:free",
     ]:
         assert not is_denied(model), f"{model} must be kept"
+
+
+def test_denies_nemotron_3_ultra_and_keeps_other_nemotron_models():
+    for model in [
+        "opencode/nemotron-3-ultra-free",
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    ]:
+        assert is_denied(model), f"{model} must be deny-listed"
+
+    for model in [
+        "opencode/nemotron-3.5-lightning-free",
+        "opencode/nemotron-3.5-super-vl-free",
+        "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "openrouter/nvidia/nemotron-3.5-lightning:free",
+        "openrouter/nvidia/nemotron-3.5-super-vl:free",
+    ]:
+        assert not is_denied(model), f"{model} must be kept"
