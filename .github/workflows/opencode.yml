@@ -74,6 +74,16 @@ on:
         required: false
         type: string
         default: coordinator
+      available_models:
+        description: Optional model-availability output from the caller
+        required: false
+        type: string
+        default: ""
+      cache_issue:
+        description: Optional model-availability cache issue from the caller
+        required: false
+        type: string
+        default: ""
   workflow_call:
     inputs:
       prompt:
@@ -99,6 +109,16 @@ on:
         required: false
         type: string
         default: coordinator
+      available_models:
+        description: Optional model-availability output from the caller
+        required: false
+        type: string
+        default: ""
+      cache_issue:
+        description: Optional model-availability cache issue from the caller
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -187,6 +207,7 @@ jobs:
 
       - name: Check model availability
         id: model-availability
+        if: inputs.available_models == '' || inputs.cache_issue == ''
         timeout-minutes: 10
         uses: ./.github/actions/model-availability
 
@@ -206,7 +227,7 @@ jobs:
         env:
           MODEL_TEXT: ${{ inputs.model }}
           MODEL_CHOICE: ${{ inputs.model_choice }}
-          AVAILABLE_MODELS: ${{ steps.model-availability.outputs.available-models }}
+          AVAILABLE_MODELS: ${{ inputs.available_models || steps.model-availability.outputs.available-models }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           BACLUC_AGENT_GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           DISCOVERY_TIMEOUT: ${{ inputs.discovery_timeout_minutes || 5 }}
@@ -539,13 +560,14 @@ jobs:
         id: coordinator
         shell: bash
         env:
-          AVAILABLE_MODELS: ${{ steps.model-availability.outputs.available-models }}
+          AVAILABLE_MODELS: ${{ inputs.available_models || steps.model-availability.outputs.available-models }}
           MODEL: ${{ steps.select-model.outputs.model }}
           COORDINATOR_TIMEOUT: ${{ inputs.timeout_minutes || 120 }}
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           BACLUC_AGENT_GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
           OPENCODE_FATAL_STAGE: coordinator
           AGENT: ${{ inputs.agent || 'coordinator' }}
+          MODEL_AVAILABILITY_CACHE_ISSUE: ${{ inputs.cache_issue || steps.model-availability.outputs.cache-issue || vars.MODEL_AVAILABILITY_CACHE_ISSUE }}
         run: |
           set -Eeuo pipefail
           rm -f "$RUNNER_TEMP/opencode-fatal.json"
@@ -662,17 +684,26 @@ jobs:
           fi
 
       - name: Update cache on coordinator failure
-        if: (failure() || steps.fatal-guard.outputs.fatal-model != '') && (steps.select-model.outputs.model != '' || steps.fatal-guard.outputs.fatal-model != '') && steps.model-availability.outputs.cache-issue != ''
+        if: (failure() || steps.fatal-guard.outputs.fatal-model != '') && (steps.select-model.outputs.model != '' || steps.fatal-guard.outputs.fatal-model != '') && (inputs.cache_issue || steps.model-availability.outputs.cache-issue) != ''
         shell: bash
         env:
           MODEL: ${{ steps.fatal-guard.outputs.fatal-model || steps.select-model.outputs.model }}
           FATAL_REASON: ${{ steps.fatal-guard.outputs.fatal-reason }}
           FATAL_PROVIDER: ${{ steps.fatal-guard.outputs.fatal-provider }}
           FATAL_PROVIDER_WIDE: ${{ steps.fatal-guard.outputs.fatal-provider-wide }}
-          CACHE_ISSUE: ${{ steps.model-availability.outputs.cache-issue }}
+          CACHE_ISSUE: ${{ inputs.cache_issue || steps.model-availability.outputs.cache-issue }}
+          CACHE_ISSUE_INPUT: ${{ inputs.cache_issue }}
+          CACHE_ISSUE_TITLE: model-discovery cache
           GITHUB_TOKEN: ${{ secrets.BACLUC_AGENT_GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
+          if [[ -n "$CACHE_ISSUE_INPUT" ]]; then
+            title=$(gh issue view "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --json title --jq '.title' 2>/dev/null || echo '')
+            if [[ "$title" != *"$CACHE_ISSUE_TITLE"* ]]; then
+              printf '::warning::skipping cache update: the requested issue in %s is not titled "%s"\n' "$ISSUE_REPOSITORY" "$CACHE_ISSUE_TITLE"
+              exit 0
+            fi
+          fi
           cache_json=$(gh issue view "$CACHE_ISSUE" -R "$ISSUE_REPOSITORY" --json body --jq '.body' 2>/dev/null || echo '{}')
           checked="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           if [[ "$FATAL_PROVIDER_WIDE" == true && ( "$FATAL_REASON" == balance || "$FATAL_REASON" == auth ) ]]; then

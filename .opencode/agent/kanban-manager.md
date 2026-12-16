@@ -42,8 +42,10 @@ and the recorded reason; where the blocker matches a skipped dispatch candidate,
 Do not close issues automatically.
 When a backlog item is ready for an agent, dispatch the `opencode.yml`
 workflow with the issue number, a precise task prompt, and the
-`coordinator` agent. Dispatch at most `MAX_AGENT_DISPATCHES` items, defaulting
-to 5 when the variable is empty or invalid.
+`coordinator` agent. When dispatching `opencode.yml`, run
+`gh workflow run opencode.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f available_models="$AVAILABLE_MODELS" -f cache_issue="$MODEL_AVAILABILITY_CACHE_ISSUE"`
+with the other dispatch inputs so the child run inherits the already-determined model list. Dispatch at most
+`MAX_AGENT_DISPATCHES` items, defaulting to 5 when the variable is empty or invalid.
 
 Reconcile stale or duplicate WIP items first, before advancing or dispatching, instead of only
 blocking on them. Re-read each `in progress` and `agent review` issue, its progress comment,
