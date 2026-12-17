@@ -82,10 +82,11 @@ gh project item-edit --project-id <project-id> --id <item-id> --field-id <field-
 ## 2. Process in this order
 
 Handle the top item first, in the order `agent review`, `in progress`, `prioritized`, `refined`,
-`backlog`. Promote a `backlog` item to `refined` only when the issue carries
-`ready-for-implementation`; leave a `prioritized` item exactly as a human set it. An `agent-ignore`
-issue is never promoted and never dispatched. `human review` is terminal: read it, never re-dispatch
-it. Re-read project state after each mutation.
+`backlog`. "Top item" means the first matching item in that status in project item-list / board order;
+preserve human ordering and never reorder or delete items. Promote a `backlog` item to `refined` only
+when the issue carries `ready-for-implementation`; leave a `prioritized` item exactly as a human set
+it. An `agent-ignore` issue is never promoted and never dispatched. `human review` is terminal: read
+it, never re-dispatch it. Re-read project state after each mutation.
 
 ## 3. Verify before any dispatch
 
@@ -122,7 +123,17 @@ gh workflow run opencode.yml -R "$GITHUB_REPOSITORY" --ref main \
 ```
 
 Before each dispatch check the issue's `agent-running` label, an active `opencode.yml` run, and an
-open PR. For every skipped candidate print exactly one line in the format
+open PR:
+
+```bash
+gh issue view <n> -R "$ISSUE_REPOSITORY" --json labels --jq '.labels[].name'
+gh run list -R "$GITHUB_REPOSITORY" -w opencode.yml --status in_progress --limit 20 --json databaseId,url,displayTitle
+gh run list -R "$GITHUB_REPOSITORY" -w opencode.yml --status queued --limit 20 --json databaseId,url,displayTitle
+```
+
+Block if `agent-running` is present. Treat an in-progress or queued run as active. For the open-PR
+check, reuse the §1 PR search/match for the issue (or `gh pr list/search` naming the issue). For
+every skipped candidate print exactly one line in the format
 `skip #<n>: <absolute issue or PR URL>: <blocking condition> (evidence: <absolute URL>)`, naming the
 open PR URL, the failing check with its run/job URL, the unanswered review thread URL, the missing
 review run, or the `agent-running` label or active run URL. Move the item to `in progress` only
