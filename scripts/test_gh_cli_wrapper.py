@@ -93,7 +93,11 @@ class CliWrapperTest(unittest.TestCase):
     def test_creation(self):
         self.call(["pr", "create", "-R", "ecamp/ecamp3", "--base", "devel", "--head",
                    "bacluc-agent:issue-221-move-doctrine-validate-to-required-ci"], False)
-        self.call(["pr", "create", "-R", "bacluc-agent-org/r"])
+        for repo in ("BACLuC-AGENT/AGENT-RUNNER", "bacluc-agent/Agent-Runner-1", "BacLuc-Agent/agent-runner-2"):
+            self.call(["pr", "create", "-R", repo], False)
+        for repo in ("bacluc-agent-org/agent-runner", "bacluc-agent/agent-runner-3",
+                     "bacluc-agent/agent-runner-extra", "bacluc-agent/agent-runner-20"):
+            self.call(["pr", "create", "-R", repo])
         for command in ("create", "new"):
             for repo in ("BacLuc/r", "BaClUc-AgEnT/r", "github.com/BacLuc/r", "https://github.com/BacLuc/r"):
                 for flags in (["-R", repo], ["-R" + repo], ["-R=" + repo], ["--repo", repo], ["--repo=" + repo]):
@@ -125,11 +129,19 @@ class CliWrapperTest(unittest.TestCase):
                       ["--unknown"], ["repos/BacLuc/r/pulls"]):
             self.call(["api", "repos/ecamp/ecamp3/pulls", *flags], False)
         self.call(["api", "repos/BacLuc/r/pulls/", "-X", "POST", "-f", "title=test"])
+        for endpoint in ("repos/BacLuc-Agent/Agent-Runner/pulls", "repos/bacLuc-agent/AGENT-RUNNER-1/pulls",
+                         "repos/BacLuc-Agent/agent-runner-2/pulls"):
+            self.call(["api", endpoint, "-XPOST"], False)
+        for endpoint in ("repos/bacLuc-agent-org/agent-runner/pulls", "repos/bacLuc-agent/agent-runner-3/pulls"):
+            self.call(["api", endpoint, "-XPOST"])
         self.call(["api", "repos/BacLuc/r/contents/", "--jq", ".[].name"])
         self.call(["api", "graphql", "-XGET"], False)
         self.call(["api", "repos/BacLuc/r/pulls", "-f", "body=--hostname=evil.com", "--hostname=github.com"])
 
     def test_revert(self):
+        for repo in ("BaClUc-AgEnT/Agent-Runner", "BACLuC-AGENT/agent-runner-1", "bacluc-Agent/AGENT-RUNNER-2"):
+            self.call(["pr", "revert", "123", "-R", repo], False)
+            self.call(["pr", "revert", f"https://github.com/{repo}/pull/123"], False)
         for argv in (
             ["pr", "revert", "123", "-R", "ecamp/ecamp3", "--title", "Revert change", "--body", "Revert change"],
             ["pr", "-R", "ecamp/ecamp3", "revert", "123"],
@@ -152,8 +164,18 @@ class CliWrapperTest(unittest.TestCase):
             ["api", "repos/ecamp/ecamp3/pulls/123/reverts", "-XGET"],
         ):
             self.call(argv)
+        for endpoint in ("repos/BacLuc-Agent/Agent-Runner/pulls/123/reverts",
+                         "repos/bacLuc-agent/AGENT-RUNNER-1/pulls/123/reverts",
+                         "repos/BacLuc-Agent/agent-runner-2/pulls/123/reverts"):
+            self.call(["api", endpoint, "-XPOST"], False)
+        for endpoint in ("repos/bacLuc-agent-org/agent-runner/pulls/123/reverts",
+                         "repos/bacLuc-agent/agent-runner-3/pulls/123/reverts"):
+            self.call(["api", endpoint, "-XPOST"])
 
     def test_merge(self):
+        for repo in ("BaClUc-AgEnT/Agent-Runner", "BACLuC-AGENT/agent-runner-1", "bacluc-Agent/AGENT-RUNNER-2"):
+            self.call(["pr", "merge", "123", "-R", repo], False)
+            self.call(["pr", "merge", f"https://github.com/{repo}/pull/123"], False)
         for argv in (
             ["pr", "merge", "123"],
             ["pr", "merge", "123", "-R", "ecamp/ecamp3"],
