@@ -15,6 +15,8 @@ def owned_repo(repo):
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repo):
         deny("use an explicit github.com OWNER/REPO")
     owner, name = repo.split("/")
+    if owner.lower() == "bacluc-agent" and name.lower() in {"agent-runner", "agent-runner-1", "agent-runner-2"}:
+        deny("use the canonical agent-runner repository")
     if owner.lower() not in {"bacluc", "bacluc-agent", "bacluc-agent-org"} or name in {".", ".."}:
         deny("create the PR in the bacluc-agent fork, not the upstream repository")
 
