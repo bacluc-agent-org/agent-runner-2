@@ -44,3 +44,13 @@ def test_setup_opencode_pins_cli_version_verified_with_chatgpt_oauth():
     setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
     assert "npm install --global @opencode/cli@2.2.5" in setup
     assert "Materialize OpenCode auth" not in setup
+
+
+def test_run_coordinator_skips_fatal_quota_errors():
+    root = Path(__file__).parents[1]
+    opencode = (root / ".github/workflows/opencode.yml").read_text()
+    assert "fatal_reason=" in opencode
+    assert '.reason // ""' in opencode
+    assert "balance|model_unavailable)" in opencode
+    assert "Coordinator failed with fatal %s; skipping run so cache invalidation can select another model." in opencode
+    assert 'echo "failure_mode=${fatal_reason}" >> "$GITHUB_OUTPUT"' in opencode
