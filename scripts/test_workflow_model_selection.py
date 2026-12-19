@@ -1,4 +1,9 @@
+import os
+import subprocess
+import textwrap
 from pathlib import Path
+
+import pytest
 
 
 def test_workflows_can_choose_verified_openai_oauth_models():
@@ -44,3 +49,89 @@ def test_setup_opencode_pins_cli_version_verified_with_chatgpt_oauth():
     setup = (root / ".github/actions/setup-opencode/action.yml").read_text()
     assert "npm install --global @opencode/cli@2.2.5" in setup
     assert "Materialize OpenCode auth" not in setup
+
+
+FREE = "opencode/big-pickle"
+GO = "opencode-go-openai/qwen3.8-flash"
+GPT = "openai/gpt-test"
+DENIED = "openai/gpt-6-luna"
+
+
+@pytest.mark.parametrize("workflow", ["opencode", "refine-issues"])
+@pytest.mark.parametrize(
+    "models,authenticated,expected",
+    [
+        ([FREE, GO, GPT, "openai/another"], True, GPT),
+        ([GPT, FREE, GO], False, None),
+        ([DENIED, FREE, GO], True, None),
+        ([FREE, GO], True, None),
+        ([GPT, "other/model"], False, "other/model"),
+        ([GPT], False, ""),
+        ([DENIED], True, ""),
+    ],
+)
+def test_automatic_selection(tmp_path, workflow, models, authenticated, expected):
+    if expected is None:
+        expected = FREE if workflow == "opencode" else GO
+    run_selection(tmp_path, workflow, models, authenticated, expected)
+
+
+@pytest.mark.parametrize("requested", [FREE, DENIED, "opencode/missing-free"])
+def test_explicit_selection(tmp_path, requested):
+    run_selection(
+        tmp_path,
+        "opencode",
+        [FREE, GPT, DENIED],
+        True,
+        FREE if requested == FREE else "",
+        requested,
+    )
+
+
+def run_selection(tmp_path, workflow, models, authenticated, expected, requested=""):
+    root = Path(__file__).parents[1]
+    (tmp_path / "agent-runner").symlink_to(root)
+    output = tmp_path / "output"
+    fake = tmp_path / "opencode"
+    fake.write_text('#!/bin/sh\necho "CARRIERS: coordinator: opencode/big-pickle"\n')
+    fake.chmod(0o755)
+    source = (root / f".github/workflows/{workflow}.yml").read_text()
+    if workflow == "opencode":
+        step = source.split("id: select-model", 1)[1].split("run: |\n", 1)[1]
+        script = textwrap.dedent(step.split("\n      - name:", 1)[0])
+    else:
+        start = source.index("          available_models_file=")
+        script = "set -Eeuo pipefail\n" + textwrap.dedent(
+            source[start : source.index("          refined=0", start)]
+        )
+        script += 'echo "model=$selection_model" >> "$GITHUB_OUTPUT"\n'
+    result = subprocess.run(
+        ["bash", "-c", script],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        env={
+            "HOME": str(tmp_path),
+            "RUNNER_TEMP": str(tmp_path),
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_ENV": str(tmp_path / "env"),
+            "GITHUB_TOKEN": "",
+            "PROMPT": "task",
+            "OPENCODE_GO_API_KEY": "fake",
+            "OPENCODE_GO_2_API_KEY": "",
+            "OPENCODE_AUTH_CONTENT": "",
+            "OPENROUTER_API_KEY": "",
+            "DISCOVERY_TIMEOUT": "1",
+            "OPENAI_PROXY_URL": "http://localhost",
+            "OPENAI_PROXY_CALLER_KEY": "fake" if authenticated else "",
+            "AVAILABLE_MODELS": "\n".join(models),
+            "MODEL_TEXT": requested,
+        },
+    )
+    assert result.returncode == (0 if expected else 1), result.stderr
+    if expected:
+        assert output.read_text().strip() == f"model={expected}"
+    else:
+        assert not output.exists()
+        assert "not dispatching" in result.stderr or "refusing to" in result.stderr
