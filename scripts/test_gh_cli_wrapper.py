@@ -139,6 +139,9 @@ class CliWrapperTest(unittest.TestCase):
         self.call(["api", "repos/BacLuc/r/pulls", "-f", "body=--hostname=evil.com", "--hostname=github.com"])
 
     def test_revert(self):
+        for repo in ("BaClUc-AgEnT/Agent-Runner", "BACLuC-AGENT/agent-runner-1", "bacluc-Agent/AGENT-RUNNER-2"):
+            self.call(["pr", "revert", "123", "-R", repo], False)
+            self.call(["pr", "revert", f"https://github.com/{repo}/pull/123"], False)
         for argv in (
             ["pr", "revert", "123", "-R", "ecamp/ecamp3", "--title", "Revert change", "--body", "Revert change"],
             ["pr", "-R", "ecamp/ecamp3", "revert", "123"],
@@ -170,6 +173,9 @@ class CliWrapperTest(unittest.TestCase):
             self.call(["api", endpoint, "-XPOST"])
 
     def test_merge(self):
+        for repo in ("BaClUc-AgEnT/Agent-Runner", "BACLuC-AGENT/agent-runner-1", "bacluc-Agent/AGENT-RUNNER-2"):
+            self.call(["pr", "merge", "123", "-R", repo], False)
+            self.call(["pr", "merge", f"https://github.com/{repo}/pull/123"], False)
         for argv in (
             ["pr", "merge", "123"],
             ["pr", "merge", "123", "-R", "ecamp/ecamp3"],
