@@ -24,6 +24,11 @@ def test_workflows_can_choose_verified_openai_oauth_models():
     assert 'configure_openai_model "$fallback_model"' in opencode
     assert 'configure_openai_model "$model"' in opencode
     assert 'opencode run "${discovery_standalone_args[@]}" --agent model-discovery' in opencode
+    assert "Output exactly one line containing only the bare provider/model ID" in opencode
+    assert "CARRIERS: coordinator: provider/model" not in opencode
+    assert "mapfile -t discovered_models < <(grep -xE '[^[:space:]/]+/[^[:space:]]+'" in opencode
+    assert "${#discovered_models[@]} != 1" in opencode
+    assert "grep -Fxq \"$model\" \"$available_models_file\"" in opencode
     assert "discovery_standalone_args=(--standalone)" in opencode
     assert 'opencode run "${coordinator_standalone_args[@]}" --agent "$AGENT"' in opencode
     assert "coordinator_standalone_args=(--standalone)" in opencode
