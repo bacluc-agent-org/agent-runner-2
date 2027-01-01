@@ -59,6 +59,29 @@ class TestLoadArtifact:
         assert m["failure_mode"] == "max-steps"
         assert m["terminated_at"] == "2026-09-20T12:00:00+00:00"
 
+    def test_sanitizes_untrusted_failure_mode_from_artifact(self, tmp_path):
+        artifact_path = tmp_path / "loop-metrics.json"
+        base = {
+            "steps": 12,
+            "tokenCostPerStep": 0.042,
+            "convergenceRate": 6,
+            "terminatedAt": "2026-09-20T12:00:00+00:00",
+        }
+        artifact_path.write_text(json.dumps({**base, "failureMode": "injected<script>|x"}))
+        result = loop_metrics.load_artifact(str(artifact_path))
+        assert result["failure_mode"] == "unknown"
+        assert "injected" not in str(result)
+        artifact_path.write_text(json.dumps({**base, "failureMode": 123}))
+        result = loop_metrics.load_artifact(str(artifact_path))
+        assert result["failure_mode"] == "unknown"
+
+    def test_returns_none_for_non_dict_artifact(self, tmp_path):
+        artifact_path = tmp_path / "loop-metrics.json"
+        artifact_path.write_text(json.dumps(["not", "a", "dict"]))
+        assert loop_metrics.load_artifact(str(artifact_path)) is None
+        artifact_path.write_text(json.dumps("just a string"))
+        assert loop_metrics.load_artifact(str(artifact_path)) is None
+
     def test_returns_none_when_artifact_missing(self, tmp_path):
         assert loop_metrics.load_artifact(str(tmp_path / "missing.json")) is None
 
@@ -98,6 +121,23 @@ class TestMain:
         assert artifact["failure_mode"] == "max-steps"
         with open(output_path) as f:
             assert f"metrics={json.dumps(artifact)}\n" in f.read()
+
+    def test_sanitizes_untrusted_failure_mode_from_env(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        summary_path = tmp_path / "summary.md"
+        output_path = tmp_path / "output.txt"
+        monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+        monkeypatch.setenv("LOOP_FAILURE_MODE", "injected\n| Evil | row |")
+
+        assert loop_metrics.main() == 0
+
+        with open("loop-metrics.json") as f:
+            artifact = json.load(f)
+        assert artifact["failure_mode"] == "unknown"
+        for contents in (summary_path.read_text(), output_path.read_text()):
+            assert "injected" not in contents
+            assert "Evil" not in contents
 
     def test_emits_from_env_when_no_artifact(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)

@@ -5,6 +5,8 @@ import os
 import sys
 from datetime import datetime, timezone
 
+KNOWN_FAILURE_MODES = {"success", "max-steps", "error", "timeout", "unknown"}
+
 
 def compute_metrics(
     steps: int,
@@ -32,11 +34,16 @@ def load_artifact(path: str = "loop-metrics.json") -> dict | None:
     try:
         with open(path) as f:
             raw = json.load(f)
+        if not isinstance(raw, dict):
+            return None
+        failure_mode = raw["failureMode"]
+        if not isinstance(failure_mode, str) or failure_mode not in KNOWN_FAILURE_MODES:
+            failure_mode = "unknown"
         return {
             "step_count": raw["steps"],
             "token_cost_per_step": raw["tokenCostPerStep"],
             "convergence_rate": raw["convergenceRate"],
-            "failure_mode": raw["failureMode"],
+            "failure_mode": failure_mode,
             "terminated_at": raw["terminatedAt"],
         }
     except (FileNotFoundError, json.JSONDecodeError, KeyError):
@@ -82,6 +89,8 @@ def main() -> int:
     # outrank the agent-written artifact's failureMode: the workflow owns the
     # exit code; the agent does not.
     env_mode = os.environ.get("LOOP_FAILURE_MODE") or None
+    if env_mode is not None and env_mode not in KNOWN_FAILURE_MODES:
+        env_mode = "unknown"
     metrics = load_artifact()
     artifact_mode = metrics["failure_mode"] if metrics else None
     if metrics is None:
